@@ -1,5 +1,6 @@
 appId: com.tboat.desktop
 productName: TBoat
+electronVersion: "45.6.1"
 protocols:
   - name: TBoat
     schemes:
