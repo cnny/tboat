@@ -135,6 +135,7 @@ import {
   type KnowledgeCatalog,
   type RequirementSyncResponse,
   type SprintDepartment,
+  type UpdateRequirementRequest,
   type ResolveNotificationActionResponse,
   type StageDispatchKind,
   type StageHandoff
@@ -1719,6 +1720,28 @@ function DesktopShell(): React.JSX.Element {
       return prev.some((r) => r.id === req.id) ? prev.filter((r) => r.id !== req.id) : prev
     })
   }, [])
+
+  const patchRequirement = async (id: string, patch: UpdateRequirementRequest) => {
+    try {
+      const { requirement } = await enterpriseApi<{ requirement: Requirement }>(
+        'PATCH', `/api/v1/requirements/${encodeURIComponent(id)}`, patch
+      )
+      if (!requirement) throw new Error(t('req.toast.updateFailed'))
+      upsertRequirementInState(requirement)
+      if (patch.sprintId !== undefined && patch.departmentId === undefined) {
+        const sprint = sprints.find(s => s.id === requirement.sprintId)?.name ?? t('req.board.noSprint')
+        toast.push({ kind: 'success', title: t('req.toast.sprintMoved', { code: requirement.code, sprint }) })
+      }
+      return requirement
+    } catch (err) {
+      toast.push({
+        kind: 'error',
+        title: t('req.toast.updateFailed'),
+        description: err instanceof Error ? err.message : ''
+      })
+      return null
+    }
+  }
 
   const removeRequirementFromState = useCallback(
     (reqId: string) => {
@@ -8614,6 +8637,8 @@ function DesktopShell(): React.JSX.Element {
               onOpenEnterprise={() => setEnterpriseModalOpen(true)}
               authState={authState}
               sprints={sprints}
+              departments={sprintDepartments}
+              onMoveRequirement={(id, sprintId) => void patchRequirement(id, { sprintId })}
               activeSprint={activeSprint}
               requirements={sidebarCandidateMyRequirements}
               activeRequirementId={activeView === 'chat' ? activeRequirementId : null}
@@ -9005,6 +9030,7 @@ function DesktopShell(): React.JSX.Element {
                     })
                   }
                   onUpsertRequirement={upsertRequirementInState}
+                  onPatchRequirement={patchRequirement}
                   onRemoveRequirement={removeRequirementFromState}
                   onTransitionStage={async (req, stageId, command, reason) => {
                     await handleTransitionRequirementStage(req, stageId, command, reason)

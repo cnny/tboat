@@ -233,7 +233,7 @@ export const WORKBENCH_MCP_TOOLS: readonly WorkbenchMcpToolDefinition[] = [
   {
     name: 'workbench_get_requirement_overview',
     description:
-      'Fetch live requirement overview(s): code, title, boardStatus, PRD excerpt, ordered stages with statuses/assignees, and active unresolved workflow cards. Pass requirementId for a single requirement, or requirementIds (1-20) to batch-fetch multiple requirements in one call. Set includeFullPrd only when you need the full PRD.',
+      'Fetch live requirement overview(s): code, title, departmentId, sprintId, boardStatus, PRD excerpt, ordered stages with statuses/assignees, and active unresolved workflow cards. Pass requirementId for a single requirement, or requirementIds (1-20) to batch-fetch multiple requirements in one call. Set includeFullPrd only when you need the full PRD.',
     annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
@@ -1911,6 +1911,8 @@ export class WorkbenchMcpServer {
               id: ctx.requirement.id,
               code: ctx.requirement.code,
               title: ctx.requirement.title,
+              departmentId: ctx.requirement.departmentId ?? null,
+              sprintId: ctx.requirement.sprintId ?? null,
               boardStatus: ctx.requirement.boardStatus,
               priority: ctx.requirement.priority,
               ownerUserId: ctx.requirement.ownerUserId ?? null,

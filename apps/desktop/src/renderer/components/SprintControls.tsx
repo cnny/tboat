@@ -4,15 +4,30 @@ import { selectActiveSprint, type Sprint, type SprintDepartment, type SprintStat
 import { useI18n, type I18nContextValue } from '../i18n'
 import { enterpriseApi } from '../lib/utils'
 import { MotionModal } from './Motion'
-import { PropertyPillSelect } from './StudioControls'
+import { PropertyPillSelect, type StudioSelectOption } from './StudioControls'
 
 export function sprintStatusText(status: SprintStatus, t: I18nContextValue['t']) {
   return t(status === 'active' ? 'req.sprint.statusActive'
     : status === 'completed' ? 'req.sprint.statusCompleted' : 'req.sprint.statusPlanned')
 }
 
+export function requirementSprintOptions(
+  sprints: Sprint[], departments: SprintDepartment[], departmentId: string | null, sprintId: string | null,
+  t: I18nContextValue['t']
+): StudioSelectOption[] {
+  return [
+    { value: '', label: t('req.board.noSprint') },
+    ...sprints.filter(s => s.id === sprintId || (!s.archivedAt && s.status !== 'completed' &&
+      (!s.departmentId || s.departmentId === departmentId))).map(s => ({
+      value: s.id, label: s.name, disabled: !!s.archivedAt || s.status === 'completed',
+      description: [s.departmentId ? departments.find(d => d.id === s.departmentId)?.name : t('req.sprint.shared'),
+        s.archivedAt ? t('req.sprint.archived') : sprintStatusText(s.status, t), s.endDate].filter(Boolean).join(' · ')
+    }))
+  ]
+}
+
 export function RequirementScheduleFields({
-  departments, sprints, departmentId, sprintId, dueDate, onChange, editing = false
+  departments, sprints, departmentId, sprintId, dueDate, onChange, editing = false, sprintDisabled = false
 }: {
   departments: SprintDepartment[]
   sprints: Sprint[]
@@ -21,6 +36,7 @@ export function RequirementScheduleFields({
   dueDate: string | null
   onChange: (schedule: { departmentId?: string | null; sprintId?: string | null; dueDate?: string | null }) => void
   editing?: boolean
+  sprintDisabled?: boolean
 }) {
   const { t } = useI18n()
   const current = sprints.find(s => s.id === sprintId)
@@ -58,17 +74,11 @@ export function RequirementScheduleFields({
     <PropertyPillSelect
       size="sm"
       value={sprintId ?? ''}
-      ariaLabel={t('req.create.sprintLabel')}
+      disabled={sprintDisabled}
+      ariaLabel={t(editing ? 'req.sprint.move' : 'req.create.sprintLabel')}
+      prefixLabel={editing && !sprintDisabled ? t('req.sprint.move') : undefined}
       leadingIcon={<Calendar className="size-3" />}
-      options={[
-        { value: '', label: t('req.board.noSprint') },
-        ...sprints.filter(s => s.id === sprintId || (!s.archivedAt && s.status !== 'completed' &&
-          (!s.departmentId || s.departmentId === departmentId))).map(s => ({
-          value: s.id, label: s.name, disabled: !!s.archivedAt || s.status === 'completed',
-          description: [s.departmentId ? departments.find(d => d.id === s.departmentId)?.name : t('req.sprint.shared'),
-            s.archivedAt ? t('req.sprint.archived') : sprintStatusText(s.status, t), s.endDate].filter(Boolean).join(' · ')
-        }))
-      ]}
+      options={requirementSprintOptions(sprints, departments, departmentId, sprintId, t)}
       onChange={id => onChange({ sprintId: id || null })}
     />
     <label className="studio-action studio-action-sm gap-1.5 focus-within:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]">

@@ -3,11 +3,13 @@ import {
   Archive,
   ArchiveRestore,
   ArrowDownWideNarrow,
+  ArrowLeft,
   ArrowRightLeft,
   Ban,
   BellDot,
   Building2,
   CalendarDays,
+  CalendarSync,
   Check,
   ChevronRight,
   ChevronDown,
@@ -51,6 +53,7 @@ import type {
 import {
   agentName,
   deriveMyRequirementPerspective,
+  type SprintDepartment,
   type MyRequirementPerspective
 } from '@tboat/protocol'
 import { useI18n } from '../i18n'
@@ -66,7 +69,7 @@ import {
 } from './RequirementFlowPrimitives'
 import { getReviewRequests } from './ReviewRequests'
 import { SessionTime } from './SessionTime'
-import { sprintStatusText } from './SprintControls'
+import { requirementSprintOptions, sprintStatusText } from './SprintControls'
 import { PropertyPillSelect } from './StudioControls'
 import { useToast } from './Toast'
 
@@ -106,6 +109,8 @@ interface SidebarProps {
   authState: TboatAuthState | null
   // Enterprise requirement workbench
   sprints: Sprint[]
+  departments: SprintDepartment[]
+  onMoveRequirement: (id: string, sprintId: string | null) => void
   activeSprint?: Sprint | null
   requirements: Requirement[]
   activeRequirementId?: string | null
@@ -125,8 +130,9 @@ interface SidebarProps {
 }
 
 type MenuTarget = { kind: 'session' | 'requirement' | 'group'; id: string }
-type RowMenu = MenuTarget & { anchorEl?: HTMLElement; point?: { x: number; y: number } }
+type RowMenu = MenuTarget & { anchorEl?: HTMLElement; point?: { x: number; y: number }; selectSprint?: boolean }
 type MenuAction = {
+  key?: string
   icon: typeof Plus
   label: string
   detail?: string
@@ -497,6 +503,8 @@ export function Sidebar({
   onOpenEnterprise,
   authState,
   sprints,
+  departments,
+  onMoveRequirement,
   activeSprint = null,
   requirements,
   activeRequirementId = null,
@@ -859,6 +867,24 @@ export function Sidebar({
     if (!item) return []
     const { req, perspective } = item
     const isParent = menu.kind === 'requirement'
+    const canMove = isParent && authState?.activeRole && authState.activeRole !== 'viewer'
+    if (canMove && menu.selectSprint) {
+      actions.push({
+        icon: ArrowLeft, label: t('req.sprint.move'), detail: req.code,
+        run: () => setMenu({ ...menu, selectSprint: false })
+      })
+      const options = requirementSprintOptions(sprints, departments, req.departmentId ?? null, req.sprintId ?? null, t)
+      for (const option of options) {
+        const current = option.value === (req.sprintId ?? '')
+        actions.push({
+          key: 'sprint:' + option.value, icon: current ? Check : option.value ? CalendarDays : Inbox,
+          label: option.label, detail: option.description, divider: !option.value,
+          disabledReason: current || option.disabled ? option.label : undefined,
+          run: () => onMoveRequirement(req.id, option.value || null)
+        })
+      }
+      return actions
+    }
     if (memberKey) {
       const pinned = pinnedRequirementIds.has(req.id)
       actions.push({
@@ -883,6 +909,12 @@ export function Sidebar({
       })
     }
     actions.push({ icon: Kanban, label: t('sidebar.viewRequirement'), run: () => onOpenRequirementBoard(req.id) })
+    if (canMove) {
+      actions.push({
+        icon: CalendarSync, label: t('req.sprint.move'),
+        run: () => setMenu({ ...menu, selectSprint: true })
+      })
+    }
     const group = conversationsByReqId.get(req.id)?.find(entry => 'kind' in entry)
     const unreadIds = isParent
       ? (requirementTabsByReqId.get(req.id) ?? []).filter(s => unreadRepliesBySessionId[s.id]).map(s => s.id)
@@ -1458,8 +1490,8 @@ export function Sidebar({
             const index = items.indexOf(document.activeElement as HTMLButtonElement)
             items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus()
           }}>
-            {actions.map(({ icon: Icon, label, detail, divider, danger, disabledReason, run }, index) => (
-              <React.Fragment key={label}>
+            {actions.map(({ key, icon: Icon, label, detail, divider, danger, disabledReason, run }, index) => (
+              <React.Fragment key={key ?? label}>
                 {divider && <div role="separator" className="my-1 h-px bg-[var(--border-hairline)]" />}
                 <button type="button" role="menuitem" tabIndex={-1} autoFocus={index === 0}
                   disabled={Boolean(disabledReason)} title={disabledReason ?? detail}
@@ -1472,8 +1504,17 @@ export function Sidebar({
                       : 'text-[var(--ink-primary)] enabled:hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]'
                   }`}>
                   <Icon strokeWidth={1.6} className={`size-3.5 shrink-0 ${danger ? '' : 'text-[var(--ink-muted)]'}`} />
-                  <span>{label}</span>
-                  {detail && <span className="ml-auto max-w-28 truncate font-mono text-micro text-[var(--ink-muted)]">{detail}</span>}
+                  {menu?.selectSprint && index > 0 ? (
+                    <span className="min-w-0">
+                      <span className="block truncate">{label}</span>
+                      {detail && <span className="block truncate text-micro text-[var(--ink-muted)]">{detail}</span>}
+                    </span>
+                  ) : (
+                    <>
+                      <span>{label}</span>
+                      {detail && <span className="ml-auto max-w-28 truncate font-mono text-micro text-[var(--ink-muted)]">{detail}</span>}
+                    </>
+                  )}
                 </button>
               </React.Fragment>
             ))}

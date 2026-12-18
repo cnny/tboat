@@ -6,6 +6,7 @@ import {
   Bot,
   Building2,
   Calendar,
+  CalendarSync,
   Check,
   ChevronRight,
   Circle,
@@ -42,6 +43,7 @@ import {
   selectActiveSprint,
   soleDepartmentId,
   type SprintDepartment,
+  type UpdateRequirementRequest,
   type RequirementGroupContextResponse
 } from '@tboat/protocol'
 import type { RequirementStageTransitionCommand, TboatAuthState } from '../../shared/types'
@@ -103,7 +105,7 @@ import { GroupMessageLines, useGroupReply } from './GroupReply'
 import { RequirementStatusTransitionRow } from './RequirementWorkflowCard'
 import { groupChatThreads } from '../lib/group-replies'
 import { MessageNavigator } from './MessageNavigator'
-import { RequirementScheduleFields, SprintEditor, sprintStatusText } from './SprintControls'
+import { RequirementScheduleFields, requirementSprintOptions, SprintEditor, sprintStatusText } from './SprintControls'
 import { StagePipelineEditor } from './StagePipelineEditor'
 import { PropertyPillSelect, StudioSegmented } from './StudioControls'
 import { useToast } from './Toast'
@@ -391,6 +393,7 @@ interface RequirementBoardViewProps {
   onClearInitialSelectedRequirement?: () => void
   onRefreshSync: () => Promise<void>
   onUpsertRequirement: (requirement: Requirement) => void
+  onPatchRequirement: (id: string, patch: UpdateRequirementRequest) => Promise<Requirement | null>
   onRemoveRequirement: (requirementId: string) => void
   onTransitionStage: (
     requirement: Requirement,
@@ -475,6 +478,7 @@ export function RequirementBoardView({
   onClearInitialSelectedRequirement,
   onRefreshSync,
   onUpsertRequirement,
+  onPatchRequirement,
   onRemoveRequirement,
   onTransitionStage,
   onCompleteStage,
@@ -501,6 +505,7 @@ export function RequirementBoardView({
 
   // Filters & View Mode (STRICTLY NO project filter or project tags!)
   const canManageSprints = authState?.activeRole === 'admin' || authState?.activeRole === 'owner'
+  const canMoveRequirement = canManageSprints || authState?.activeRole === 'member'
   const [editingSprint, setEditingSprint] = useState<Sprint | 'new' | null>(null)
   const [selectedDepartment, setSelectedDepartment] = useState<string>()
   const [selectedSprintId, setSelectedSprintId] = useState<string>()
@@ -1239,41 +1244,12 @@ export function RequirementBoardView({
     await submitCreateRequirement()
   }
 
-  const handlePatchRequirement = async (
-    reqId: string,
-    patch: Partial<{
-      title: string
-      prdContent: string
-      prdLinks: PrdLink[]
-      priority: RequirementPriority
-      sprintId: string | null
-      dueDate: string | null
-      departmentId: string | null
-      ownerUserId: string | null
-      archived: boolean
-    }>
-  ) => {
-    try {
-      const res = await enterpriseApi<{ requirement?: Requirement }>(
-        'PATCH',
-        `/api/v1/requirements/${encodeURIComponent(reqId)}`,
-        patch
-      )
-      if (!res?.requirement) throw new Error(t('req.toast.updateFailed'))
-      onUpsertRequirement(res.requirement)
-      upsertArchivedExtra(res.requirement)
-      if (patch.archived !== undefined && showArchivedCanceled) {
-        void loadArchivedRequirements()
-      }
-      return true
-    } catch (err) {
-      toast.push({
-        kind: 'error',
-        title: t('req.toast.updateFailed'),
-        description: err instanceof Error ? err.message : ''
-      })
-      return false
-    }
+  const handlePatchRequirement = async (reqId: string, patch: UpdateRequirementRequest) => {
+    const updated = await onPatchRequirement(reqId, patch)
+    if (!updated) return false
+    upsertArchivedExtra(updated)
+    if (patch.archived !== undefined && showArchivedCanceled) void loadArchivedRequirements()
+    return true
   }
 
   const handleSaveDrawerPrd = async () => {
@@ -1579,6 +1555,23 @@ export function RequirementBoardView({
     return label && <span title={label} className="truncate text-micro text-[var(--ink-muted)]">{label}</span>
   }
 
+  const renderMoveSprint = (req: Requirement) => canMoveRequirement && (
+    <span className="inline-flex" onClick={e => e.stopPropagation()}
+      onDoubleClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+      <PropertyPillSelect
+        iconOnly
+        align="right"
+        menuMinWidth={235}
+        title={t('req.sprint.move')}
+        ariaLabel={t('req.sprint.move') + ' · ' + req.code}
+        leadingIcon={<CalendarSync strokeWidth={1.6} className="size-3.5" />}
+        value={req.sprintId ?? ''}
+        options={requirementSprintOptions(sprints, departments, req.departmentId ?? null, req.sprintId ?? null, t)}
+        onChange={id => void handlePatchRequirement(req.id, { sprintId: id || null })}
+      />
+    </span>
+  )
+
   const openCount = blockedCount + inProgressCount + todoCount
   const headerStatsParts =
     openCount > 0
@@ -1694,8 +1687,8 @@ export function RequirementBoardView({
   }
 
   const pipelineGrid = selectedRequirement
-    ? 'grid grid-cols-[minmax(150px,1.05fr)_minmax(210px,1.55fr)_56px] 2xl:grid-cols-[minmax(200px,1.05fr)_minmax(280px,1.55fr)_100px_56px] items-center gap-3'
-    : 'grid grid-cols-[minmax(160px,1.25fr)_minmax(0,2fr)_minmax(0,0.85fr)_clamp(76px,10cqw,104px)_60px] items-center gap-3'
+    ? 'grid grid-cols-[minmax(150px,1.05fr)_minmax(210px,1.55fr)_92px] 2xl:grid-cols-[minmax(200px,1.05fr)_minmax(280px,1.55fr)_100px_92px] items-center gap-3'
+    : 'grid grid-cols-[minmax(160px,1.25fr)_minmax(0,2fr)_minmax(0,0.85fr)_clamp(76px,10cqw,104px)_92px] items-center gap-3'
 
   const renderPipelineRow = (req: Requirement, highlightMemberUserId?: string | null) => {
     const isSelected = req.id === selectedReqId
@@ -1819,8 +1812,9 @@ export function RequirementBoardView({
           <span className="truncate text-caption text-[var(--ink-secondary)]">{ownerName}</span>
         </div>
 
-        {/* Col 5: Collab Quick Actions (Group Chat + Workbench) */}
+        {/* Col 5: Quick actions */}
         <div className="flex shrink-0 items-center justify-end gap-1">
+          {renderMoveSprint(req)}
           <button
             type="button"
             onClick={(e) => {
@@ -1905,6 +1899,7 @@ export function RequirementBoardView({
               </span>
               <span className="truncate">{ownerName}</span>
             </span>
+            {renderMoveSprint(req)}
             <button
               type="button"
               onClick={(e) => {
@@ -2794,6 +2789,7 @@ export function RequirementBoardView({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <RequirementScheduleFields
                       editing
+                      sprintDisabled={!canMoveRequirement}
                       departments={departments}
                       sprints={sprints}
                       departmentId={selectedRequirement.departmentId ?? null}

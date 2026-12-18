@@ -632,6 +632,7 @@ function createMcpServerForRequest(
             requirement: {
               id: hydrated.id,
               code: hydrated.code,
+              departmentId: hydrated.departmentId ?? null,
               sprintId: hydrated.sprintId,
               title: hydrated.title,
               prdContent: hydrated.prdContent,

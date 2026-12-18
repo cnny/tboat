@@ -757,8 +757,8 @@ export function registerRequirementBoardMcpTools(
     'update_requirement',
     tLocale(
       locale,
-      'Update requirement details or cancel/reopen via lifecycleAction. To edit the flow, send the full ordered stages list, preserving IDs. Use zero-based dependsOnPositions for dependencies. Use workflow commands to change status.',
-      '更新需求信息，或通过 lifecycleAction 取消和重新开启需求。编辑流程时提交完整阶段列表并保留原 ID。用 dependsOnPositions 指定前置阶段，位置从 0 开始。状态变更请用流转命令。',
+      'Update requirement details or cancel/reopen via lifecycleAction. To move a requirement between sprints, send only requirementId or requirementCode plus sprintId from list_sprints (null for backlog). To edit the flow, send the full ordered stages list, preserving IDs. Use zero-based dependsOnPositions for dependencies. Use workflow commands to change status.',
+      '更新需求信息，或通过 lifecycleAction 取消和重新开启需求。移动迭代时只传 requirementId 或 requirementCode 和从 list_sprints 获取的 sprintId，移回未排期时传 null。编辑流程时提交完整阶段列表并保留原 ID。用 dependsOnPositions 指定前置阶段，位置从 0 开始。状态变更请用流转命令。',
     ),
     {
       requirementId: z.string().min(1).optional(),
@@ -767,7 +767,10 @@ export function registerRequirementBoardMcpTools(
       prdContent: z.string().max(100000).optional(),
       prdLinks: z.array(PrdLinkSchema).max(30).optional(),
       priority: RequirementPrioritySchema.optional(),
-      sprintId: z.string().min(1).nullable().optional(),
+      sprintId: z.string().min(1).nullable().optional().describe(tLocale(locale,
+        'Target sprint ID (active or planned, not archived, team-wide or in the requirement’s department). Pass null to unschedule or omit to keep the current sprint.',
+        '目标迭代 ID，限未归档的进行中或规划中迭代，须为团队共用或与需求同部门。传 null 移回未排期，省略则保留当前迭代。',
+      )),
       ownerUserId: z.string().min(1).nullable().optional(),
       departmentId: z.string().min(1).nullable().optional(),
       archived: z.boolean().optional(),
