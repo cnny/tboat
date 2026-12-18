@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: TBoat Website & Documentation
+    url: https://www.tboat.work
+    about: Product overview, architecture guides, and self-hosting resources.
+  - name: TBoat Hosted Cloud Console
+    url: https://console.tboat.work
+    about: Managed multi-tenant TBoat Cloud workspace onboarding and account console.

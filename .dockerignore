@@ -1,0 +1,36 @@
+# Git & VCS metadata
+.git
+.gitignore
+
+# Dependencies & build outputs (rebuilt cleanly inside container)
+node_modules
+**/node_modules
+**/dist
+build
+coverage
+*.tsbuildinfo
+
+# Local environment secrets (NEVER bake into Docker images)
+.env
+.env.local
+.env.*.local
+.env.selfhosted
+**/.env
+**/.env.local
+**/.env.selfhosted
+
+# Runtime state, logs, and OS/editor files
+.tboat
+*.log
+npm-debug.log*
+.DS_Store
+.idea
+.vscode
+*.swp
+*.swo
+
+# Heavy desktop/documentation assets not needed for server/admin images
+apps/desktop/build
+apps/desktop/native
+apps/desktop/resources
+docs/redesign-mockups

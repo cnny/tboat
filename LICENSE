@@ -1,0 +1,49 @@
+TBoat Licensing Notice
+======================
+
+Copyright (c) TBoat Contributors
+
+This repository uses per-package open-source licensing ("Option A"):
+the primary license for TBoat applications and the self-hosted control plane is
+the GNU Affero General Public License v3.0 (AGPL-3.0-only), while shared
+protocol contracts, the design system, and the edge connector are permissively
+licensed under the Apache License, Version 2.0 (Apache-2.0).
+
+Per-Package License Allocation
+------------------------------
+
+- packages/protocol (`@tboat/protocol`)           : Apache-2.0 (see packages/protocol/LICENSE)
+- packages/design-system (`@tboat/design-system`) : Apache-2.0 (see packages/design-system/LICENSE)
+- apps/connector (`@tboat/connector`)             : Apache-2.0 (see apps/connector/LICENSE)
+- apps/server (`@tboat/server`)                   : AGPL-3.0-only (see apps/server/LICENSE)
+- apps/admin (`@tboat/admin`)                     : AGPL-3.0-only (see apps/admin/LICENSE)
+- apps/desktop (`@tboat/desktop`)                 : AGPL-3.0-only (see apps/desktop/LICENSE)
+
+All other open-source files in this repository (including root deployment
+manifests, Dockerfiles, scripts, and documentation) are licensed under the
+GNU Affero General Public License v3.0 (AGPL-3.0-only) unless explicitly
+stated otherwise inside a subdirectory's own LICENSE or NOTICE file.
+
+Full License Texts
+------------------
+
+- GNU Affero General Public License v3.0 (primary): ./LICENSE-AGPL-3.0
+- Apache License, Version 2.0:                      ./LICENSE-APACHE
+
+Each open-source package directory also contains a complete copy of its
+applicable license in its local `LICENSE` file and declares its SPDX identifier
+in `package.json`.
+
+Commercial & Proprietary Separation
+-----------------------------------
+
+Internal self-hosting of TBoat by individuals, teams, and enterprises is free
+under AGPL-3.0-only and Apache-2.0. Under AGPL-3.0-only, if you modify an
+AGPL-licensed component (such as `apps/server` or `apps/admin`) and make it
+available to users over a network, you must make the Complete Corresponding
+Source of your modified version available under AGPL-3.0-only.
+
+Any separate proprietary commercial distribution or private multi-tenant cloud
+wrapper (maintained in the separate private `tboat-cloud` repository) is NOT
+covered by AGPL-3.0-only or Apache-2.0; it is all-rights-reserved proprietary
+software governed by its own notice and commercial license.

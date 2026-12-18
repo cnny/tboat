@@ -1,0 +1,42 @@
+{
+  "name": "tboat",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "TBoat — Zero-LLM-Server, BYOS subscription-driven enterprise AI collaboration and Skill governance platform",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@tboat/protocol && npm run build --workspace=@tboat/server && npm run build --workspace=@tboat/connector && npm run build --workspace=@tboat/desktop && npm run build:admin",
+    "build:protocol": "npm run build --workspace=@tboat/protocol",
+    "build:server": "npm run build --workspace=@tboat/server",
+    "build:connector": "npm run build --workspace=@tboat/connector",
+    "build:desktop": "npm run build --workspace=@tboat/desktop",
+    "install:desktop": "node apps/desktop/scripts/install-macos.mjs",
+    "typecheck": "npm run typecheck --workspace=@tboat/protocol && npm run typecheck --workspace=@tboat/server && npm run typecheck --workspace=@tboat/connector && npm run typecheck --workspace=@tboat/desktop && npm run typecheck --workspace=@tboat/admin",
+    "test": "npm run test --workspace=@tboat/server && npm run test --workspace=@tboat/connector && npm run test --workspace=@tboat/desktop",
+    "test:server": "npm run test --workspace=@tboat/server",
+    "test:connector": "npm run test --workspace=@tboat/connector",
+    "test:desktop": "npm run test --workspace=@tboat/desktop",
+    "dev:server": "npm run dev --workspace=@tboat/server",
+    "start:server": "npm run start --workspace=@tboat/server",
+    "start:desktop": "env -u ELECTRON_RUN_AS_NODE npm run start --workspace=@tboat/desktop",
+    "connector": "tsx apps/connector/src/cli.ts",
+    "db:up": "docker compose up -d postgres redis",
+    "db:down": "docker compose down",
+    "build:admin": "npm run build --workspace=@tboat/admin",
+    "dev:admin": "npm run dev --workspace=@tboat/admin",
+    "check:oss": "node scripts/export-oss-check.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

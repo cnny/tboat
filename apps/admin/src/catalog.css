@@ -1,0 +1,146 @@
+.term-coverage-grid {
+  display: grid;
+  gap: 30px;
+  border-block: 1px solid var(--line);
+  padding-block: 22px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+}
+.term-coverage,
+.term-events {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  justify-content: space-between;
+}
+.term-coverage strong {
+  font: 600 32px/1.2 var(--font-display);
+  font-weight: 600;
+}
+.term-coverage progress {
+  appearance: none;
+  height: 6px;
+  width: 100%;
+  background: var(--bg-subtle);
+  accent-color: var(--accent);
+  border: none;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.term-coverage progress::-webkit-progress-bar {
+  background: var(--bg-subtle);
+}
+.term-coverage progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 8px;
+}
+.term-coverage a,
+.asset-context a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent-ink);
+  text-decoration: none;
+  font-size: 13px;
+}
+.term-coverage a:hover,
+.asset-context a:hover {
+  text-decoration: underline;
+}
+.term-events dl {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.term-events dt {
+  color: var(--sub);
+  font-size: 13px;
+}
+.term-events dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.term-discovered {
+  max-height: 140px;
+  overflow: auto;
+  padding: 3px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.term-discovered button {
+  color: var(--accent-ink);
+  border-color: var(--line);
+  padding: 4px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.term-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.term-entry {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 4px 7px;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border-control);
+}
+.term-entry:focus-within {
+  outline: 3px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+.term-entry input {
+  flex: 1 1 140px;
+  padding: 3px 4px;
+  outline: none;
+  border: none;
+}
+.term-entry .badge {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.term-entry button.quiet {
+  padding: 0;
+  border: 0;
+}
+.term-assignment {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 10px;
+  max-height: 170px;
+  overflow: auto;
+  padding: 10px 12px;
+}
+.term-assignment legend {
+  font-size: 13px;
+  font-weight: 500;
+  padding-inline: 6px;
+}
+.term-assignment label {
+  overflow-wrap: anywhere;
+}
+.term-assignment input {
+  flex-shrink: 0;
+}
+
+[dir='rtl'] .term-coverage a svg {
+  transform: scaleX(-1);
+}
+.term-entry input {
+  background: transparent;
+  box-shadow: none;
+}

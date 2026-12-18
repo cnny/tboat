@@ -1,0 +1,305 @@
+.segments,
+.term-switch {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  overflow: auto;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  width: fit-content;
+}
+.segments button,
+.term-switch button {
+  background: transparent;
+  color: var(--sub);
+  border: 0;
+  white-space: nowrap;
+  padding: 5px 13px;
+  min-height: 30px;
+  border-radius: 6px;
+}
+.segments button[aria-pressed='true'],
+.term-switch button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--wash);
+  font-weight: 600;
+}
+.segments button:focus-visible,
+.term-switch button:focus-visible {
+  outline-offset: -2px;
+}
+.report .filters {
+  gap: 7px;
+}
+.filters .pick {
+  min-height: 32px;
+  max-width: 220px;
+  padding-block: 6px;
+  padding-inline: 12px 10px;
+  font-size: 13px;
+  background-color: transparent;
+  border-color: var(--line);
+}
+.filters .pick.filtered {
+  color: var(--ink);
+  background: var(--wash);
+  border-color: var(--border-control);
+}
+.filters .pick.filtered svg {
+  color: var(--seal);
+}
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding-block: 22px;
+  border-block: 1px solid var(--line);
+}
+.kpis > div {
+  padding-inline: clamp(12px, 2.2vw, 36px);
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  animation: reveal 0.32s var(--ease-out-expo) both;
+}
+.kpis > div + div {
+  border-inline-start: 1px solid var(--line);
+}
+.kpis > div:nth-child(2) {
+  animation-delay: 35ms;
+}
+.kpis > div:nth-child(3) {
+  animation-delay: 70ms;
+}
+.kpis > div:nth-child(4) {
+  animation-delay: 105ms;
+}
+.kpis span {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.kpis b {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 2.7vw, 42px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.kpis .warn,
+.matrix .partial {
+  color: var(--warning);
+}
+.kpis button.link {
+  padding: 0;
+  border: none;
+  min-height: auto;
+  justify-self: start;
+  font-size: 12px;
+  color: var(--sub);
+}
+.kpis button.link:hover:not(:disabled) {
+  background: none;
+  color: var(--seal);
+}
+.figures {
+  display: grid;
+  grid-template-columns: minmax(0, 1.95fr) minmax(245px, 1fr);
+  gap: clamp(18px, 3vw, 52px);
+  padding: 8px 0 25px;
+  border-bottom: 1px solid var(--line);
+}
+.trend {
+  display: flex;
+  flex-direction: column;
+  min-height: 225px;
+}
+.trend .empty,
+.models .empty {
+  flex: 1;
+  min-height: 130px;
+}
+.bars {
+  display: flex;
+  flex: 1;
+  margin: 24px 16px 24px;
+  min-height: 146px;
+  background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 33.333%);
+}
+.bars button {
+  border: 0;
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  align-items: flex-end;
+  border-radius: 0;
+}
+.bars button i {
+  width: 67%;
+  max-width: 42px;
+  background: var(--accent);
+  border-radius: 4px 4px 0 0;
+  transform-origin: bottom;
+  animation: grow-up 0.46s var(--ease-out-expo) both;
+  transition:
+    background var(--speed),
+    height var(--move);
+}
+.bars button:hover i,
+.bars button.focus i {
+  background: var(--seal);
+}
+.bars button small {
+  position: absolute;
+  top: calc(100% + 8px);
+  white-space: nowrap;
+  font-size: 11px;
+  direction: ltr;
+}
+.models {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 300px;
+  overflow: auto;
+  padding-inline-end: 3px;
+}
+.models .toolbar {
+  font-size: 13px;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.track {
+  height: 5px;
+  background: var(--line);
+  margin: 7px 0 4px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.track i {
+  height: 100%;
+  display: block;
+  background: var(--accent);
+  border-radius: inherit;
+  animation: grow-right 0.54s var(--ease-out-expo);
+  transform-origin: left;
+  transition: width var(--move);
+}
+[dir='rtl'] .track i {
+  transform-origin: right;
+}
+.matrix > .toolbar {
+  margin: 5px 0 15px;
+}
+.matrix th,
+.matrix td {
+  text-align: end;
+  white-space: nowrap;
+  padding: 8px 15px;
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.matrix th {
+  padding-block: 11px;
+}
+.matrix :is(td, th):first-child {
+  text-align: start;
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+}
+.matrix td:first-child {
+  background: var(--bg);
+}
+.matrix td:nth-last-child(2) {
+  font-weight: 600;
+}
+.matrix .amount {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  min-width: 45px;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+.matrix .amount:hover:not(:disabled) {
+  color: var(--seal);
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.delivery {
+  padding-block: 14px;
+}
+.delivery a:hover {
+  color: var(--seal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.spin {
+  animation: spin 0.75s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes grow-up {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes grow-right {
+  from {
+    transform: scaleX(0);
+  }
+}
+@media (max-width: 1120px) {
+  .figures {
+    grid-template-columns: minmax(0, 1.5fr) minmax(238px, 1fr);
+  }
+}
+@media (max-width: 740px) {
+  .figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 20px;
+  }
+  .kpis > div:nth-child(3) {
+    border: 0;
+  }
+  .report .toolbar > .row {
+    width: 100%;
+  }
+  .report > .toolbar > .row:first-child {
+    display: contents;
+  }
+  .segments {
+    width: fit-content;
+    flex-wrap: wrap;
+  }
+  .segments button {
+    flex: auto;
+    padding-inline: 8px;
+  }
+  .filters .pick {
+    width: 45%;
+    max-width: 100%;
+  }
+}
+/* Repository remotes often share the same host and namespace. */
+.filters .project-filter > span {
+  direction: rtl;
+}
+.date-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}

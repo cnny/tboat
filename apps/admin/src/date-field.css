@@ -1,0 +1,79 @@
+.date-field {
+  position: relative;
+  min-width: 0;
+}
+.date-field > input {
+  padding-inline-end: 36px;
+}
+.date-field > input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.date-field > button {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 4px;
+  translate: 0 -50%;
+  color: var(--sub);
+}
+.date-field button {
+  min-height: 30px;
+  min-width: 30px;
+  border: none;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+}
+.date-field button:focus-visible {
+  outline-offset: -2px;
+  outline-width: 1px;
+}
+.date-panel {
+  padding: 9px;
+  width: 288px;
+  overflow: auto;
+}
+.date-panel > * {
+  flex-shrink: 0;
+}
+.date-header,
+.date-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.date-header:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+.date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  padding-block: 6px;
+  text-align: center;
+}
+.date-grid small {
+  font-size: 12px;
+  padding-bottom: 3px;
+}
+.date-grid button {
+  font-weight: 400;
+}
+.date-grid [data-muted='true'] {
+  color: var(--sub);
+}
+.date-grid [aria-current='date'] {
+  font-weight: 650;
+  color: var(--seal);
+}
+.date-grid button[aria-pressed='true'],
+.date-grid button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-fg);
+  outline-color: var(--surface);
+}
+.date-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 5px;
+}
+.date-footer button {
+  padding-inline: 9px;
+}

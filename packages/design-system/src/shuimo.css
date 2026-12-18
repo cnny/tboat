@@ -1,0 +1,751 @@
+/* Ink wash. Colour pairs come from gen-skins.py. Keep the canvas continuous
+   and reserve the paintings for places where they cannot obscure work. */
+:root[data-skin] {
+  --chrome-header-h: 56px;
+  --chrome-modal-header-h: 56px;
+  --chrome-panel-header-h: 52px;
+  --chrome-statusbar-h: 29px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  /* Serif display (Latin from Iowan/Palatino, CJK from Songti) — headings only */
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "STSong",
+    "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
+
+  /* Quieter, squarer geometry — like cut paper rather than polished glass */
+  --radius-sm: 0.25rem;      /* 4px */
+  --radius-md: 0.3125rem;    /* 5px */
+  --radius-lg: 0.375rem;     /* 6px */
+  --radius-xl: 0.5rem;       /* 8px */
+  --radius-2xl: 0.625rem;    /* 10px */
+  --radius-3xl: 0.875rem;    /* 14px */
+  --radius-sheet: 0;
+  --radius-composer: 1rem;
+
+  /* Paper does not float: hairline-first, almost shadowless elevation */
+  --elev-xs: none;
+  --elev-sm: 0 1px 0 rgba(48, 38, 22, 0.03);
+  --elev-md: 0 1px 0 rgba(48, 38, 22, 0.03), 0 10px 26px -18px rgba(48, 38, 22, 0.22);
+  --elev-lg: 0 1px 0 rgba(48, 38, 22, 0.04), 0 16px 40px -22px rgba(48, 38, 22, 0.30);
+  --elev-xl: 0 1px 0 rgba(48, 38, 22, 0.05), 0 28px 64px -28px rgba(48, 38, 22, 0.38);
+
+  /* No frosted glass — solid paper everywhere */
+  --glass-blur: none;
+  --glass-border: transparent;
+  --deck-highlight: transparent;
+
+  --seal: var(--accent-ink);
+  --seal-fg: var(--brand-fg);
+  --ink-wash: var(--accent-soft);
+  --ink-wash-strong: var(--bg-active);
+  --ink-selection: var(--accent-ring);
+  --ink-side-size: min(138cqw, 220cqh);
+  --ink-side-align: flex-end;
+}
+
+:root[data-skin], [data-preview] {
+  --ink-night: invert(1) hue-rotate(180deg) brightness(.76) saturate(1.2);
+}
+:root[data-skin='shuimo'], [data-preview='shuimo'] {
+  --ink-night: invert(1) hue-rotate(180deg) brightness(.68);
+}
+
+/* The monochrome landscape has a separate vertical painting and vermilion accents. */
+:root[data-skin='shuimo'] {
+  --ink-side-size: min(85cqw, 139cqh);
+  --ink-side-align: center;
+  --ink-selection: rgba(31, 28, 23, 0.14);
+  --seal: #a9372b;
+  --seal-fg: #fbf7ef;
+  --brand: #a9372b;
+  --brand-fg: #fbf7ef;
+  --brand-gradient: linear-gradient(160deg, #b8402f 0%, #a9372b 60%, #8d2c22 100%);
+
+  /* Ink wash tints used by hover / selection */
+  --ink-wash: rgba(31, 28, 23, 0.055);
+  --ink-wash-strong: rgba(31, 28, 23, 0.09);
+  --brand-soft: rgba(31, 28, 23, 0.1);
+}
+
+:root[data-skin].dark {
+  --elev-xs: none;
+  --elev-sm: 0 1px 0 rgba(0, 0, 0, 0.25);
+  --elev-md: 0 1px 0 rgba(0, 0, 0, 0.3), 0 12px 28px -16px rgba(0, 0, 0, 0.6);
+  --elev-lg: 0 1px 0 rgba(0, 0, 0, 0.35), 0 18px 44px -20px rgba(0, 0, 0, 0.7);
+  --elev-xl: 0 1px 0 rgba(0, 0, 0, 0.4), 0 30px 70px -26px rgba(0, 0, 0, 0.8);
+}
+
+:root[data-skin='shuimo'].dark {
+  --ink-selection: rgba(240, 232, 215, 0.2);
+  --seal: #ed8574;
+  --seal-fg: #f6efe2;
+  --brand: #c04c3c;
+  --brand-fg: #f6efe2;
+  --brand-gradient: linear-gradient(160deg, #c95646 0%, #b8432f 60%, #93321f 100%);
+
+  --ink-wash: rgba(240, 232, 215, 0.06);
+  --ink-wash-strong: rgba(240, 232, 215, 0.1);
+  --brand-soft: rgba(240, 232, 215, 0.14);
+}
+
+/* ─── 一纸 · Flat single-sheet shell (overrides the floating inset islands) ── */
+:root[data-skin] [data-shell='sidebar'] .tboat-main,
+:root[data-skin] [data-shell='sidebar'] .tboat-settings-main {
+  margin: 0;
+  border: none;
+  border-left: 1px solid var(--border-hairline);
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+:root[data-skin] [data-shell='full'] .tboat-sheet {
+  margin: 0;
+  border: none;
+  border-top: 1px solid var(--border-hairline);
+  border-left: 1px solid var(--border-hairline);
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+:root[data-skin] .tboat-statusbar {
+  border-top: 1px solid var(--border-hairline) !important;
+}
+
+/* Fine grain on unpainted paper. */
+:root[data-skin]:not(.dark) :is(.tboat-sidebar, .ink-stage > section, .tboat-settings-main) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.24 0 0 0 0 0.19 0 0 0 0 0.11 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ─── 一墨 · Surfaces & controls ───────────────────────────────────────────── */
+:root[data-skin] .studio-control {
+  box-shadow: none;
+}
+
+:root[data-skin] .studio-control:focus-within,
+:root[data-skin] .studio-control:focus-visible {
+  border-color: color-mix(in srgb, var(--ink-primary) 55%, var(--border-control));
+  box-shadow: 0 0 0 3px var(--ink-wash);
+}
+
+:root[data-skin] .studio-nav-active {
+  background-color: var(--ink-wash-strong);
+  border-color: transparent;
+  color: var(--ink-primary);
+  box-shadow: none;
+}
+
+:root[data-skin] .studio-card {
+  box-shadow: none;
+}
+
+:root[data-skin] .studio-card.cursor-pointer:hover {
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+:root[data-skin] .tboat-sheet {
+  box-shadow: none;
+}
+
+/* Composer — a plain sheet of paper with an ink-line focus */
+:root[data-skin] .studio-composer {
+  background-color: var(--bg-elevated);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--border-control);
+  box-shadow: 0 2px 4px rgb(35 39 34 / 3%), 0 12px 34px -13px rgb(35 39 34 / 14%);
+}
+
+:root[data-skin] .studio-composer:focus-within {
+  background-color: var(--bg-elevated);
+  border-color: color-mix(in srgb, var(--ink-primary) 50%, var(--border-control));
+  box-shadow: var(--elev-lg);
+}
+
+/* Popovers / menus / dialogs — solid paper */
+:root[data-skin] .studio-popover {
+  background-color: var(--bg-elevated);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--border-control);
+  box-shadow: var(--elev-lg);
+}
+
+:root[data-skin] .studio-header-frosted {
+  background-color: var(--bg-canvas);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Modal / drawer scrim — a thin warm ink veil instead of grey blur */
+:root[data-skin] .tboat-backdrop.fixed {
+  background-color: rgba(42, 36, 26, 0.22);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-skin].dark .tboat-backdrop.fixed {
+  background-color: rgba(0, 0, 0, 0.5);
+}
+
+:root[data-skin] .studio-kbd {
+  border-bottom-width: 1px;
+  background-color: transparent;
+}
+
+/* Primary action — a single confident ink stroke */
+:root[data-skin] .studio-primary {
+  box-shadow: none;
+}
+
+/* Headline — solid ink in serif, no gradient */
+:root[data-skin] .studio-gradient-text {
+  background: none;
+  color: var(--ink-primary);
+  -webkit-text-fill-color: currentColor;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+:root[data-skin] .font-display {
+  font-feature-settings: normal;
+}
+
+/* ─── 一印 · Vermilion seal brand tile ─────────────────────────────────────── */
+:root[data-skin] .studio-brand-tile {
+  background: var(--brand-gradient);
+  color: var(--seal-fg);
+  border-radius: 4px !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --tw-ring-color: transparent;
+}
+
+/* ─── 留白 · Atmosphere for secondary empty states: a faint ink mist ─────── */
+:root[data-skin] .studio-hero-glow::before {
+  background:
+    radial-gradient(38rem 16rem at 50% 92%, var(--ink-wash), transparent 70%),
+    radial-gradient(22rem 12rem at 18% 84%, var(--ink-wash), transparent 72%);
+}
+
+:root[data-skin] .tboat-dot-grid {
+  background-image: radial-gradient(color-mix(in srgb, var(--ink-muted) 16%, transparent) 1px, transparent 1px);
+}
+
+/* Ink-tinted text selection and focus */
+:root[data-skin] ::selection {
+  background-color: var(--ink-selection);
+}
+
+:root[data-skin] button:focus-visible,
+:root[data-skin] a:focus-visible,
+:root[data-skin] [role='button']:focus-visible {
+  outline-color: color-mix(in srgb, var(--ink-primary) 40%, transparent);
+}
+
+:root[data-skin] {
+  .workbench-navigation [aria-current] {
+    color: var(--ink-primary);
+  }
+  .workbench-navigation [aria-current] svg,
+  .workbench-tools [aria-current] svg {
+    color: var(--seal);
+  }
+  .sidebar-brand {
+    letter-spacing: -.04em;
+  }
+  .tboat-hull-header .font-display {
+    font-size: var(--text-title);
+    letter-spacing: .01em;
+  }
+  .chat-canvas > header {
+    padding-inline: clamp(8px, 3cqw, 20px);
+  }
+  .chat-canvas > header button.text-body-sm {
+    font-size: var(--text-body);
+    font-weight: 500;
+  }
+  .studio-composer textarea {
+    display: block;
+    padding: 18px 20px 8px;
+    font-size: .9375rem;
+    line-height: 1.7;
+  }
+  .composer-toolbar {
+    padding: 4px 14px 13px;
+  }
+  .composer-submit {
+    width: 35px;
+    height: 35px;
+    box-shadow: none;
+  }
+  .composer-submit:disabled {
+    opacity: .52;
+  }
+  .chat-question {
+    border: none;
+    border-radius: 14px 14px 3px 14px;
+    background-color: var(--bg-active);
+    overflow-wrap: anywhere;
+    padding: 12px 18px;
+  }
+  .chat-reply > :first-child {
+    margin-bottom: 12px;
+    gap: 10px;
+  }
+  .chat-reply .tboat-prose {
+    line-height: 1.85;
+  }
+  .tboat-prose :is(h1, h2, h3) {
+    font-family: var(--font-display);
+    letter-spacing: .015em;
+  }
+  .tboat-dialog-panel :is(h2, h3.text-title-sm) {
+    font-family: var(--font-display);
+    font-size: var(--text-title);
+    letter-spacing: .01em;
+  }
+  :is(.tboat-dialog-panel, .tboat-palette-panel).studio-popover,
+  .tboat-dialog-panel > .studio-popover {
+    border-radius: var(--radius-3xl);
+  }
+}
+
+/* A fixed composition within each page. Reserve the lower riverbank when the input grows. */
+.ink-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container: painting / size;
+  background-color: var(--bg-canvas);
+  scroll-snap-type: y proximity;
+  scroll-behavior: smooth;
+}
+.ink-stage > section {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: 100cqh;
+  background-color: var(--bg-canvas);
+  scroll-snap-align: start;
+}
+.ink-welcome {
+  justify-content: center;
+  padding: max(80px, 11cqh) clamp(24px, 6cqw, 80px) min(23cqw, 33cqh);
+}
+.ink-painting {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(transparent, black 23%);
+  mix-blend-mode: multiply;
+  z-index: -1;
+}
+.ink-painting canvas {
+  flex: none;
+  width: 100%;
+  height: auto;
+  max-width: none;
+  background-size: 100% 100%;
+}
+/* Keep the whole flight path above the river even on wide, short windows. */
+@container painting (aspect-ratio > 159/100) {
+  .ink-welcome .ink-painting {
+    width: 159cqh;
+    margin-inline: auto;
+    mask-image: linear-gradient(transparent, black 23%),
+      linear-gradient(to right, transparent, black 12%, black 88%, transparent),
+      radial-gradient(ellipse 43% 58% at 50% 0%, transparent 25%, black 95%);
+    mask-composite: intersect;
+  }
+}
+.dark .ink-painting {
+  mix-blend-mode: screen;
+  filter: var(--ink-night);
+}
+.ink-welcome .welcome-content {
+  max-width: 720px;
+}
+.ink-welcome .welcome-hint {
+  display: none;
+}
+.ink-welcome .welcome-context {
+  overflow-wrap: anywhere;
+}
+.ink-welcome h1,
+.ink-access h1,
+.ink-deck h2 {
+  color: var(--ink-primary);
+  font: 500 clamp(1.9rem, 3.65cqw, 2.625rem)/1.3 var(--font-display);
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+.ink-stage :is(h1, h2):is(:lang(zh), :lang(ja)) {
+  font-weight: 600;
+  letter-spacing: .045em;
+}
+.ink-welcome .welcome-composer {
+  margin-top: clamp(26px, 4cqh, 44px);
+}
+.ink-welcome .studio-composer textarea {
+  min-height: 96px;
+}
+.ink-welcome .starter-prompts {
+  gap: 6px clamp(12px, 2.2cqw, 28px);
+  margin-top: 18px;
+}
+.ink-welcome .studio-pill-action {
+  position: relative;
+  background: none;
+  border: none;
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  padding: 8px;
+  backdrop-filter: none;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+.ink-welcome .studio-pill-action svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5px;
+}
+.ink-welcome .studio-pill-action:hover:not(:disabled) {
+  background: var(--ink-wash);
+  color: var(--ink-primary);
+  box-shadow: none;
+}
+.ink-deck-link {
+  position: absolute;
+  /* Leave clearance for the moving hull at the lower edge of the painting. */
+  bottom: clamp(0px, min(3.35cqw, 5.3cqh) - 27px, 1.6cqh);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
+  color: var(--ink-secondary);
+}
+.ink-deck-link:hover {
+  color: var(--accent-ink);
+  background: var(--bg-active);
+}
+.ink-access, .ink-deck {
+  justify-content: flex-start;
+  padding: 76px 45cqw 72px 10cqw;
+}
+:is(.ink-access, .ink-deck) .ink-painting {
+  top: 0;
+  align-items: var(--ink-side-align);
+  justify-content: flex-end;
+  mask-image: linear-gradient(to right, transparent 55%, black 73%);
+}
+:is(.ink-access, .ink-deck) .ink-painting canvas {
+  width: var(--ink-side-size);
+}
+.ink-access-copy {
+  text-align: start;
+  align-items: flex-start;
+}
+.ink-access-copy > div:first-child {
+  display: none;
+}
+.ink-access p, .ink-deck p {
+  margin-top: 18px;
+  line-height: 1.85;
+  font-size: .9375rem;
+}
+.ink-access button.studio-primary {
+  margin-top: 32px;
+  padding-inline: 24px;
+  height: 44px;
+}
+.ink-deck .workbench-shortcuts.studio-popover {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  margin-top: 32px;
+}
+.ink-deck .workbench-shortcuts > button {
+  padding: 16px 4px;
+  border: 0;
+  border-top: 1px solid var(--border-control);
+}
+.ink-deck .workbench-shortcuts p {
+  margin: 3px 0 0 26px;
+  font-size: var(--text-body-sm);
+  line-height: 1.5;
+}
+@container painting (width < 750px) {
+  .ink-welcome .starter-prompts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 18px;
+  }
+  .ink-welcome {
+    padding-inline: 5cqw;
+    padding-bottom: max(90px, 26cqw);
+  }
+  .ink-deck {
+    padding-inline: 7cqw;
+  }
+  .ink-deck .ink-painting {
+    display: none;
+  }
+}
+@container painting (width < 500px) {
+  .ink-welcome h1 { font-size: clamp(1.25rem, 6cqw, 1.5rem); }
+  .ink-welcome .studio-composer textarea { min-height: 80px; }
+  .ink-welcome .starter-prompts { column-gap: 4px; }
+  .ink-welcome .studio-pill-action { font-size: var(--text-caption); }
+  .ink-welcome .studio-pill-action svg { display: none; }
+}
+@container painting (height < 670px) {
+  .ink-welcome { padding-top: 72px; }
+  .ink-welcome .welcome-composer { margin-top: 20px; }
+  .ink-welcome .starter-prompts { margin-top: 10px; }
+  .ink-welcome .studio-composer textarea { min-height: 80px; }
+  .ink-deck { padding-block: 62px 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ink-stage { scroll-behavior: auto; }
+}
+
+:root[data-skin] {
+  [data-shell] .tboat-sidebar-head {
+    background: transparent;
+  }
+  .tboat-rail-body {
+    border-right: 1px solid var(--border-hairline);
+  }
+  .stage-welcome {
+    position: relative;
+    isolation: isolate;
+    padding-bottom: min(16cqw, 22vh);
+  }
+  :is(.stage-welcome, .empty-board) .ink-painting {
+    container-type: size;
+  }
+  :is(.stage-welcome, .empty-board) .ink-painting canvas {
+    width: max(100%, 300cqh);
+  }
+  .stage-welcome .ink-painting {
+    height: min(27cqw, 36vh);
+    opacity: .46;
+  }
+  .settings-navigation {
+    padding-inline: 6px;
+  }
+  .settings-navigation .font-display {
+    font-size: var(--text-kpi);
+    letter-spacing: .015em;
+  }
+  .settings-navigation nav button {
+    height: 36px;
+    gap: 12px;
+  }
+  .settings-navigation nav button[aria-current] svg {
+    color: var(--seal);
+  }
+  .settings-navigation nav button > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .settings-page-header {
+    position: relative;
+    background-color: var(--bg-canvas);
+    isolation: isolate;
+    min-height: clamp(76px, 12vh, 116px);
+  }
+  .settings-page-header .ink-painting {
+    inset: 6px 80px 0 auto;
+    width: 240px;
+    mask-image: linear-gradient(transparent, black 22%, black 70%, transparent),
+      linear-gradient(to right, transparent, black 22%, black 85%, transparent);
+    mask-composite: intersect;
+    opacity: .4;
+  }
+  .settings-page-header .ink-painting canvas {
+    position: absolute;
+    top: 65%;
+    transform: translateY(-65%);
+  }
+  .settings-page-header:has(button + button) .ink-painting {
+    display: none;
+  }
+  .settings-page-header h1 {
+    font-size: 2rem;
+    letter-spacing: .01em;
+    text-wrap: balance;
+  }
+  .settings-page { padding-top: 10px; }
+  .settings-page .studio-group {
+    border-inline: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .settings-page .studio-group > div {
+    padding-inline: 2px;
+  }
+  .settings-page .setting-row {
+    min-height: 52px;
+  }
+  .settings-page .studio-section-heading {
+    padding: 28px 0 10px;
+  }
+  .settings-page .studio-section-heading:first-child { padding-top: 0; }
+  .settings-page .studio-section-heading > :first-child {
+    font: 600 var(--text-title)/1.5 var(--font-display);
+    letter-spacing: .015em;
+    color: var(--ink-primary);
+  }
+  .settings-page .studio-section-heading > :first-child::before {
+    content: '';
+    display: inline-block;
+    vertical-align: -.04em;
+    height: .86em;
+    width: 3px;
+    margin-right: 10px;
+    background-color: var(--seal);
+  }
+}
+
+/* Team collections share an underlined scope selector and a ruled reading surface. */
+:root[data-skin] {
+  .sprint-summary {
+    padding: 20px 24px 10px;
+    border: 0;
+  }
+  .sprint-summary h2 {
+    font-size: var(--text-kpi);
+    letter-spacing: .01em;
+  }
+  .board-filters, .memory-controls {
+    background: var(--bg-canvas);
+    padding: 8px 24px 14px;
+  }
+  .memory-controls {
+    padding-block: 18px;
+  }
+  .memory-controls form {
+    margin-top: 16px;
+  }
+  .memory-controls input {
+    background-color: var(--bg-elevated);
+    padding-block: 9px;
+  }
+  .collection-tabs {
+    gap: 5px 18px;
+  }
+  .collection-tabs > button {
+    height: 34px;
+    padding-inline: 2px;
+    font-size: var(--text-body-sm);
+    color: var(--ink-muted);
+    border: none;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+  .collection-tabs > button:hover {
+    color: var(--ink-primary);
+  }
+  .collection-tabs > button[aria-pressed='true'] {
+    border-color: var(--seal);
+    color: var(--ink-primary);
+    font-weight: 600;
+  }
+  .collection-tabs > button .tabular-nums {
+    background: none;
+    color: var(--ink-muted);
+    padding-inline: 0;
+  }
+  .skills-library {
+    max-width: 1090px;
+    padding-top: 28px;
+  }
+  .skills-index {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .skills-index .studio-card,
+  .memory-entry {
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: transparent;
+    padding: 20px 10px;
+  }
+  .skills-index .studio-card {
+    flex-direction: row;
+    align-items: center;
+  }
+  .skills-index .studio-card > :first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    flex: 1;
+  }
+  .skills-index .studio-card > :last-child {
+    flex-direction: column;
+    align-items: flex-end;
+    padding-top: 0;
+    gap: 10px;
+    border: none;
+    min-width: 180px;
+  }
+  .skills-index .studio-card:hover {
+    background-color: var(--bg-hover);
+  }
+  .skill-name, .memory-entry h3, .empty-board > :first-child {
+    font: 600 var(--text-title)/1.5 var(--font-display);
+    letter-spacing: .01em;
+  }
+  .memory-entry {
+    padding-inline: 0;
+    padding-top: 8px;
+  }
+  .empty-board {
+    position: relative;
+    isolation: isolate;
+    padding-bottom: 15vh;
+  }
+  .empty-board .ink-painting {
+    height: 36%;
+    mask-image: linear-gradient(transparent, black 80%);
+    opacity: .3;
+  }
+  .new-session > div:first-child, .enterprise-settings > div:first-child {
+    height: 66px;
+    padding-inline: 24px;
+  }
+  .new-session > div:nth-child(2) {
+    padding: 20px 24px;
+    gap: 20px;
+  }
+  .new-session section:first-child {
+    border: none;
+    background: none;
+    padding: 0;
+  }
+  .new-session :is(input, textarea) {
+    background: var(--bg-canvas);
+  }
+  .new-session label {
+    font-size: var(--text-body-sm);
+    color: var(--ink-primary);
+  }
+  .new-session h2, .enterprise-settings h3.font-display {
+    font: 600 var(--text-kpi)/1.4 var(--font-display);
+  }
+}

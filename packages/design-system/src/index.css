@@ -1,0 +1,8 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/space-grotesk";
+@import "./tokens.css";
+@import "./skins.css";
+@import "./shuimo.css";
+@import "./surfaces.css";
+@import "./motion.css";
+@import "./prose.css";

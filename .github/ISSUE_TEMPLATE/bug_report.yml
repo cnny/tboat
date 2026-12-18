@@ -1,0 +1,108 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in TBoat
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+        - For **security vulnerabilities**, please DO NOT open a public issue. Follow `SECURITY.md` (`security@tboat.work` or GitHub Private Vulnerability Reporting).
+        - Before submitting, please redact any secrets, tokens, `COOKIE_SECRET`, or private credentials from logs and screenshots.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      description: Which part of TBoat is affected?
+      options:
+        - "@tboat/desktop (Electron Workbench)"
+        - "@tboat/server (Control Plane & /mcp)"
+        - "@tboat/admin (Admin SPA)"
+        - "@tboat/connector (Local CLI Connector)"
+        - "@tboat/protocol (Shared Schemas & State Machine)"
+        - "@tboat/design-system (UI Tokens & Skins)"
+        - "Self-Hosted Docker / Compose"
+        - "Documentation / CI / Release"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment Mode
+      options:
+        - "Self-Hosted Docker (compose.selfhosted.yml)"
+        - "Local Development (npm run dev:server / start:desktop)"
+        - "Hosted Cloud (tboat.work)"
+        - "Standalone Connector CLI"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: TBoat Version / Commit SHA
+      description: Output of package version, Desktop About dialog, or `git rev-parse --short HEAD`
+      placeholder: "e.g., 0.1.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment Details
+      description: OS, architecture, Node.js / Docker version, and local coding CLI if applicable
+      placeholder: |
+        - OS: macOS 15 (arm64) / Ubuntu 24.04 / Windows 11
+        - Node.js: v22.x
+        - Docker: 27.x (if self-hosted)
+        - Local CLI: codex / agy (if applicable)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: Clear and concise description of what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps to reproduce the issue.
+      placeholder: |
+        1. Start TBoat server / open TBoat Desktop...
+        2. Navigate to...
+        3. Trigger action...
+        4. Observe error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Screenshots
+      description: Paste redacted logs, stack traces, or screenshots (never include secrets or session tokens).
+      render: shell
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-Submission Checklist
+      options:
+        - label: I have confirmed this is not a security vulnerability (security issues go to `security@tboat.work`).
+          required: true
+        - label: I have redacted any secrets, API keys, cookies, or private credentials from my report.
+          required: true

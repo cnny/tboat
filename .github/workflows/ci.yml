@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-build-unit:
+    name: OSS Check, Build, Typecheck & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check pure OSS boundary & Option A licenses
+        run: npm run check:oss
+
+      # Build all workspaces first so internal workspace `.d.ts` declarations
+      # (`@tboat/protocol`, `@tboat/connector`) exist before running `typecheck`.
+      - name: Build all workspaces
+        run: npm run build
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Run @tboat/protocol unit tests
+        run: npm run test --workspace=@tboat/protocol
+
+      - name: Run @tboat/connector tests
+        run: npm run test:connector
+
+      - name: Run @tboat/desktop tests
+        run: npm run test:desktop
+
+  server-integration:
+    name: Server Integration Tests (PG17 + Redis 7)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: tboat
+          POSTGRES_PASSWORD: tboat
+          POSTGRES_DB: tboat
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tboat -d tboat"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build @tboat/protocol and @tboat/server
+        run: npm run build:protocol && npm run build:server
+
+      - name: Run @tboat/server integration tests
+        env:
+          DATABASE_URL: postgres://tboat:tboat@127.0.0.1:5432/tboat
+          REDIS_URL: redis://127.0.0.1:6379
+          COOKIE_SECRET: ci-test-cookie-secret-at-least-32-characters-long
+          TBOAT_UPDATE_CHECK_ENABLED: "false"
+        run: npm run test:server
+
+  docker-oss:
+    name: Self-Hosted Docker & Compose Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Compose manifests
+        run: |
+          docker compose -f compose.selfhosted.yml --env-file .env.selfhosted.example config --quiet
+          docker compose -f compose.yml config --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build OSS Server Docker image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          tags: tboat-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify non-root container defaults
+        run: |
+          docker image inspect tboat-server:ci --format '{{.Config.User}}' | grep -qx 'node'
+          docker image inspect tboat-server:ci --format '{{join .Config.Env "\n"}}' | grep -qx 'TBOAT_DEPLOYMENT_MODE=single_company'

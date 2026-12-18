@@ -1,0 +1,59 @@
+name: Feature Request
+description: Propose a new feature or enhancement for TBoat
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        We love hearing ideas to make TBoat better! Keep in mind TBoat's core **Zero-LLM-Server (BYOS)** and **Strict Single-Owner Personal Node** design principles.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target Component
+      options:
+        - "@tboat/desktop (Electron Workbench)"
+        - "@tboat/server (Control Plane & /mcp)"
+        - "@tboat/admin (Admin SPA)"
+        - "@tboat/connector (Local CLI Connector)"
+        - "@tboat/protocol (Shared Schemas & State Machine)"
+        - "@tboat/design-system (UI Tokens & Skins)"
+        - "Self-Hosted Deployment & Operations"
+        - "Cross-Cutting / Multiple Packages"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What workflow pain point or limitation are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this feature working for solo developers and/or teams.
+    validations:
+      required: true
+
+  - type: textarea
+    id: byos_alignment
+    attributes:
+      label: Zero-LLM-Server / BYOS Compatibility
+      description: Confirm how this fits without requiring server-side LLM API keys or cross-user subscription sharing (or note any privacy/security considerations).
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Have you considered workarounds or alternative designs?
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Mockups, protocol examples, or links to related issues/PRs.

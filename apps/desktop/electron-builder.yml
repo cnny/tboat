@@ -1,0 +1,32 @@
+appId: com.tboat.desktop
+productName: TBoat
+protocols:
+  - name: TBoat
+    schemes:
+      - tboat
+directories:
+  output: release
+files:
+  - dist/**/*
+  - build/icon.png
+  - package.json
+mac:
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  extraResources:
+    - from: build/TBoat Computer Use.app
+      to: TBoat Computer Use.app
+  extendInfo:
+    NSAccessibilityUsageDescription: TBoat uses Accessibility access to inspect and interact with local macOS application windows when Computer Use is enabled.
+    NSScreenCaptureUsageDescription: TBoat uses Screen Recording access to capture window screenshots for local macOS application automation when Computer Use is enabled.
+  target:
+    - dmg
+    - zip
+win:
+  icon: build/icon.ico
+  target:
+    - nsis
+linux:
+  icon: build/icon.png
+  target:
+    - AppImage

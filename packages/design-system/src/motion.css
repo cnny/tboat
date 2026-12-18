@@ -1,0 +1,495 @@
+/* ==========================================================================
+   TBoat Shared Design System v6 — Motion Choreography
+   Explicit transition properties only (no `transition: all`); reduced motion
+   and deterministic screenshot settling honored globally below.
+   ========================================================================== */
+
+.studio-press {
+  transition:
+    background-color var(--dur-fast) var(--ease-snappy),
+    color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    opacity var(--dur-fast) var(--ease-snappy);
+}
+
+.studio-press-subtle {
+  transition:
+    background-color var(--dur-fast) var(--ease-snappy),
+    color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    opacity var(--dur-fast) var(--ease-snappy);
+}
+
+/* Modal / Drawer Backdrop */
+.tboat-backdrop {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-snappy);
+  will-change: opacity;
+}
+
+.tboat-backdrop[data-state='open'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Center Modal Dialog */
+.tboat-dialog-panel {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.965);
+  transition:
+    opacity var(--dur-fast) var(--ease-snappy),
+    transform var(--dur-base) var(--ease-out-expo);
+  will-change: opacity, transform;
+}
+
+.tboat-dialog-panel[data-state='open'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+/* Spotlight / Command Palette Panel */
+.tboat-palette-panel {
+  opacity: 0;
+  transform: translate3d(0, -10px, 0) scale(0.97);
+  transform-origin: top center;
+  transition:
+    opacity 150ms var(--ease-snappy),
+    transform 210ms var(--ease-out-expo);
+  will-change: opacity, transform;
+}
+
+.tboat-palette-panel[data-state='open'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+/* Image Lightbox Panel */
+.tboat-lightbox-panel {
+  opacity: 0;
+  transform: scale(0.93);
+  transition:
+    opacity var(--dur-fast) var(--ease-snappy),
+    transform var(--dur-base) var(--ease-out-expo);
+  will-change: opacity, transform;
+}
+
+.tboat-lightbox-panel[data-state='open'] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Right Slide-Over Drawer */
+.tboat-drawer-right {
+  opacity: 0.6;
+  transform: translate3d(100%, 0, 0);
+  transition:
+    transform var(--dur-panel) var(--ease-out-expo),
+    opacity var(--dur-fast) var(--ease-snappy);
+  will-change: transform, opacity;
+}
+
+.tboat-drawer-right[data-state='open'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+/* Origin-aware Popover / Dropdown Motion */
+.tboat-popover-motion {
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 130ms var(--ease-snappy),
+    transform 185ms var(--ease-out-expo);
+  will-change: opacity, transform;
+}
+
+.tboat-popover-motion[data-side='bottom'][data-align='left'] {
+  transform-origin: top left;
+  transform: translate3d(0, -6px, 0) scale(0.96);
+}
+
+.tboat-popover-motion[data-side='bottom'][data-align='right'] {
+  transform-origin: top right;
+  transform: translate3d(0, -6px, 0) scale(0.96);
+}
+
+.tboat-popover-motion[data-side='bottom'][data-align='center'] {
+  transform-origin: top center;
+  transform: translate3d(0, -6px, 0) scale(0.96);
+}
+
+.tboat-popover-motion[data-side='top'][data-align='left'] {
+  transform-origin: bottom left;
+  transform: translate3d(0, 6px, 0) scale(0.96);
+}
+
+.tboat-popover-motion[data-side='top'][data-align='right'] {
+  transform-origin: bottom right;
+  transform: translate3d(0, 6px, 0) scale(0.96);
+}
+
+.tboat-popover-motion[data-side='top'][data-align='center'] {
+  transform-origin: bottom center;
+  transform: translate3d(0, 6px, 0) scale(0.96);
+}
+
+.tboat-popover-motion[data-state='open'],
+.tboat-popover-motion[data-state='open'][data-side][data-align] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+/* Smooth Grid-Rows Accordion Collapse */
+.tboat-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-snappy),
+    opacity var(--dur-fast) var(--ease-snappy);
+}
+
+.tboat-collapse[data-state='open'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.tboat-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+  transform: translate3d(0, -4px, 0);
+  transition: transform var(--dur-base) var(--ease-out-expo);
+}
+
+.tboat-collapse[data-state='open'] > .tboat-collapse-inner {
+  transform: translate3d(0, 0, 0);
+}
+
+/* Sliding Segmented Control Thumb */
+.studio-segmented-thumb {
+  transition:
+    transform var(--dur-base) var(--ease-snappy),
+    width var(--dur-base) var(--ease-snappy),
+    opacity var(--dur-fast) var(--ease-snappy);
+  will-change: transform, width;
+}
+
+/* Compact grounded Switch track & thumb */
+.studio-switch-track {
+  transition:
+    background-color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy);
+}
+
+.studio-switch-thumb {
+  transition:
+    transform 160ms var(--ease-snappy),
+    background-color var(--dur-fast) var(--ease-snappy);
+  will-change: transform;
+}
+
+/* Keyframes */
+@keyframes tboat-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tboat-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tboat-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tboat-drawer-in {
+  from {
+    opacity: 0.7;
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tboat-msg-user {
+  from {
+    opacity: 0;
+    transform: translate3d(6px, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tboat-msg-assistant {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tboat-view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tboat-tab-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tboat-chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.88) translate3d(0, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tboat-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes tboat-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tboat-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, 8px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tboat-toast-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0) scale(0.95);
+  }
+}
+
+@keyframes tboat-toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes tboat-shimmer {
+  0% {
+    background-position: 180% center;
+  }
+  100% {
+    background-position: -180% center;
+  }
+}
+
+@keyframes tboat-pulse-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.animate-fade-up {
+  animation: tboat-fade-up 190ms var(--ease-out-expo) both;
+}
+
+.animate-fade-in {
+  animation: tboat-fade-in 210ms var(--ease-out-expo) both;
+}
+
+.animate-backdrop-in {
+  animation: tboat-backdrop-in 160ms var(--ease-snappy) both;
+}
+
+.animate-drawer-right {
+  animation: tboat-drawer-in var(--dur-panel) var(--ease-out-expo) both;
+}
+
+.animate-msg-user {
+  animation: tboat-msg-user var(--dur-base) var(--ease-out-expo) both;
+}
+
+.animate-msg-assistant {
+  animation: tboat-msg-assistant var(--dur-base) var(--ease-out-expo) both;
+}
+
+.animate-view-enter {
+  animation: tboat-view-enter 200ms var(--ease-out-expo) both;
+}
+
+.animate-tab-enter {
+  animation: tboat-tab-enter var(--dur-fast) var(--ease-out-expo) both;
+}
+
+.animate-chip-in {
+  animation: tboat-chip-in 190ms var(--ease-spring) both;
+}
+
+.animate-pop-in {
+  animation: tboat-pop-in 200ms var(--ease-spring) both;
+}
+
+.animate-card-in {
+  animation: tboat-card-in 240ms var(--ease-out-expo) both;
+  animation-delay: calc(var(--stagger-i, 0) * 28ms);
+}
+
+.animate-hero-item {
+  animation: tboat-fade-up 340ms var(--ease-out-expo) both;
+  animation-delay: calc(var(--stagger-i, 0) * 45ms);
+}
+
+.animate-toast-in {
+  animation: tboat-toast-in 240ms var(--ease-out-expo) both;
+}
+
+.animate-toast-out {
+  animation: tboat-toast-out 180ms var(--ease-snappy) forwards;
+}
+
+.tboat-toast-progress {
+  transform-origin: left center;
+  animation: tboat-toast-progress 4000ms linear forwards;
+}
+
+.web-toast-progress {
+  transform-origin: left center;
+  animation: tboat-toast-progress 4600ms linear forwards;
+}
+
+.group\/toast:hover .tboat-toast-progress,
+.group\/toast:hover .web-toast-progress {
+  animation-play-state: paused;
+}
+
+/* Shimmering thinking / running text */
+.tboat-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--ink-muted) 0%,
+    var(--ink-primary) 45%,
+    var(--ink-muted) 90%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: tboat-shimmer 2.2s linear infinite;
+}
+
+/* Live pulsing status ring */
+.tboat-live-dot {
+  position: relative;
+}
+
+.tboat-live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  animation: tboat-pulse-ring 1.7s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .tboat-shimmer-text {
+    background: none;
+    color: var(--ink-secondary);
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+/* Deterministic instant settle for ?screenshot=1 visual QA captures */
+:root.tboat-screenshot *,
+:root.tboat-screenshot *::before,
+:root.tboat-screenshot *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

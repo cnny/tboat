@@ -1,0 +1,135 @@
+/* ==========================================================================
+   TBoat Shared Design System v6 — Editorial Markdown Prose
+   Uses rem/em exclusively so :root[data-font-size] scales prose coherently.
+   ========================================================================== */
+
+.tboat-prose {
+  font-size: var(--text-body);
+  line-height: 1.7;
+  color: var(--ink-primary);
+  word-break: break-word;
+}
+
+.tboat-prose-compact {
+  font-size: var(--text-body-sm);
+  line-height: 1.6;
+}
+
+.tboat-prose > *:first-child {
+  margin-top: 0;
+}
+
+.tboat-prose > *:last-child {
+  margin-bottom: 0;
+}
+
+.tboat-prose p {
+  margin: 0.55em 0;
+}
+
+.tboat-prose h1,
+.tboat-prose h2,
+.tboat-prose h3,
+.tboat-prose h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--ink-primary);
+  letter-spacing: -0.02em;
+  line-height: 1.32;
+  margin: 1.15em 0 0.45em;
+}
+
+.tboat-prose h1 {
+  font-size: 1.28em;
+}
+
+.tboat-prose h2 {
+  font-size: 1.12em;
+}
+
+.tboat-prose h3 {
+  font-size: 1.02em;
+}
+
+.tboat-prose ul,
+.tboat-prose ol {
+  margin: 0.5em 0;
+  padding-left: 1.45em;
+}
+
+.tboat-prose ul {
+  list-style-type: disc;
+}
+
+.tboat-prose ol {
+  list-style-type: decimal;
+}
+
+.tboat-prose li {
+  margin: 0.25em 0;
+}
+
+.tboat-prose blockquote {
+  margin: 0.75em 0;
+  padding: 0.25em 0.9em;
+  border-left: 3px solid var(--accent-ring);
+  border-radius: 2px;
+  color: var(--ink-secondary);
+}
+
+.tboat-prose a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-ring);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--dur-fast) var(--ease-snappy);
+}
+
+.tboat-prose a:hover {
+  text-decoration-color: currentColor;
+}
+
+.tboat-prose strong {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.tboat-prose li::marker {
+  color: var(--ink-muted);
+}
+
+.tboat-prose hr {
+  margin: 1.1em 0;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.tboat-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.8em 0;
+  font-size: var(--text-caption);
+}
+
+.tboat-prose th,
+.tboat-prose td {
+  border: 1px solid var(--border-hairline);
+  padding: 0.45em 0.75em;
+  text-align: left;
+}
+
+.tboat-prose th {
+  background: var(--bg-card);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.tboat-inline-code {
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  padding: 0.125rem 0.375rem;
+  font-family: var(--font-mono-user);
+  font-size: 0.86em;
+  color: var(--accent-ink);
+  border: 1px solid var(--border-hairline);
+}

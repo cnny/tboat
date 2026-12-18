@@ -1,0 +1,26 @@
+{
+  "name": "@tboat/design-system",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Shared TBoat design tokens, typography scale, surfaces, prose, and motion rules for Desktop and Web",
+  "exports": {
+    ".": "./src/index.css",
+    "./tokens.css": "./src/tokens.css",
+    "./skins.css": "./src/skins.css",
+    "./shuimo.css": "./src/shuimo.css",
+    "./surfaces.css": "./src/surfaces.css",
+    "./motion.css": "./src/motion.css",
+    "./prose.css": "./src/prose.css",
+    "./assets/*": "./assets/*"
+  },
+  "scripts": {
+    "build": "node -e \"console.log('@tboat/design-system CSS tokens ready')\"",
+    "typecheck": "node -e \"console.log('@tboat/design-system typecheck ok')\""
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1"
+  }
+}

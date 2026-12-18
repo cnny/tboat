@@ -1,0 +1,110 @@
+.rd-archives {
+  padding: 0;
+  background: var(--bg-subtle);
+}
+.rd-archives button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 12px 16px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.rd-archives button svg:last-child {
+  margin-inline-start: auto;
+}
+.rd-caption {
+  max-width: 34ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rd-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+button.rd-name {
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+.rd-stage {
+  border-top: 1px solid var(--line);
+  padding-block: 14px 4px;
+  animation: reveal var(--move);
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.rd-step {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.rd-step input {
+  flex: 1;
+  min-width: 0;
+}
+.rd-step button {
+  padding-inline: 7px;
+}
+.rd-choices {
+  font-size: 13px;
+}
+.rd-choices summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+.rd-choices .row {
+  margin-top: 8px;
+}
+.rd-choices label,
+label.rd-inline {
+  display: inline-flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 6px;
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.progress progress {
+  height: 5px;
+  width: 68px;
+  appearance: none;
+  border: none;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.progress progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.progress progress::-webkit-progress-value {
+  background: var(--good);
+  transition: width var(--move);
+}
+.rd-step strong {
+  font: 600 20px var(--font-display);
+  margin-inline-end: 5px;
+}
+.rd-step button {
+  border: 0;
+}
+.rd-step input {
+  width: 0;
+}
+.rd-choices summary {
+  padding-block: 4px;
+}
+.rd-content {
+  line-height: 1.8;
+}
+:dir(rtl) .rd-archives .lucide-chevron-right {
+  transform: scaleX(-1);
+}
