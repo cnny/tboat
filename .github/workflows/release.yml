@@ -208,14 +208,18 @@ jobs:
               fi
             else
               echo "No macOS CSC_LINK secret configured; producing unsigned macOS artifacts."
+              unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
               export CSC_IDENTITY_AUTO_DISCOVERY=false
-              EXTRA_ARGS+=("-c.mac.notarize=false")
+              EXTRA_ARGS+=("-c.mac.identity=null" "-c.mac.notarize=false")
             fi
           elif [[ "${PLATFORM_KEY}" == win32-* ]]; then
             if [[ -z "${CSC_LINK:-}" ]]; then
               echo "No Windows CSC_LINK secret configured; producing unsigned Windows installer."
+              unset CSC_LINK CSC_KEY_PASSWORD
               export CSC_IDENTITY_AUTO_DISCOVERY=false
             fi
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD
           fi
 
           # shellcheck disable=SC2086

@@ -28,6 +28,8 @@ win:
   target:
     - nsis
 linux:
+  executableName: tboat
   icon: build/icon.png
+  category: Development
   target:
     - AppImage
