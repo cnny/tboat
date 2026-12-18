@@ -10,11 +10,23 @@ import type { TboatServerCompatibility } from './types.js'
 
 export { adoptCanonicalServerUrl, resolveSafeServerEndpoint }
 
-const CORE_V2_CAPABILITIES = [
+const CORE_SINGLE_COMPANY_V2_CAPABILITIES = [
   'server_info',
   'single_company_bootstrap',
   'member_approval'
 ] as const
+
+const CORE_MULTI_TENANT_V2_CAPABILITIES = [
+  'server_info',
+  'multi_tenant',
+  'member_approval'
+] as const
+
+function getCoreV2Capabilities(mode: ServerInfoResponse['mode']): readonly string[] {
+  return mode === 'multi_tenant'
+    ? CORE_MULTI_TENANT_V2_CAPABILITIES
+    : CORE_SINGLE_COMPANY_V2_CAPABILITIES
+}
 
 export function getServerStorageKey(raw: string | null | undefined): string {
   const trimmed = raw?.trim()
@@ -60,11 +72,11 @@ export function evaluateServerCompatibility(
       serverVersion: null,
       serverProtocolVersion: 1,
       minClientVersion: null,
-      missingCapabilities: [...CORE_V2_CAPABILITIES]
+      missingCapabilities: [...CORE_SINGLE_COMPANY_V2_CAPABILITIES]
     }
   }
 
-  const missingCapabilities = CORE_V2_CAPABILITIES.filter(
+  const missingCapabilities = getCoreV2Capabilities(serverInfo.mode).filter(
     (cap) => !serverInfo.capabilities.includes(cap)
   )
 

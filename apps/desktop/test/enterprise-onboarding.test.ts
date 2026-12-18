@@ -146,10 +146,34 @@ test('evaluateServerCompatibility detects client_too_old, server_older, legacy_s
     evaluateServerCompatibility('0.1.0', { ...baseInfo, capabilities: ['server_info'] }).status,
     'server_older'
   )
+
+  const multiTenantInfo: ServerInfoResponse = {
+    ...baseInfo,
+    canonicalUrl: 'https://soar.tboat.work',
+    mode: 'multi_tenant',
+    capabilities: ['server_info', 'multi_tenant', 'member_approval', 'invite_links']
+  }
+  assert.deepEqual(evaluateServerCompatibility('0.1.0', multiTenantInfo), {
+    status: 'compatible',
+    clientVersion: '0.1.0',
+    serverVersion: '0.2.0',
+    serverProtocolVersion: CURRENT_PROTOCOL_VERSION,
+    minClientVersion: '0.1.0',
+    missingCapabilities: []
+  })
+  assert.equal(
+    evaluateServerCompatibility('0.1.0', {
+      ...multiTenantInfo,
+      capabilities: ['server_info', 'member_approval']
+    }).status,
+    'server_older'
+  )
+
   assert.equal(evaluateServerCompatibility('0.1.0', null).status, 'legacy_server')
   assert.equal(serverHasCapability(baseInfo, 'invite_links'), true)
   assert.equal(serverHasCapability(baseInfo, 'member_approval'), true)
   assert.equal(serverHasCapability(baseInfo, 'multi_tenant'), false)
+  assert.equal(serverHasCapability(multiTenantInfo, 'multi_tenant'), true)
   assert.equal(serverHasCapability(null, 'invite_links'), false)
 })
 
