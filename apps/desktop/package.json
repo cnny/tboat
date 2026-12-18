@@ -1,7 +1,7 @@
 {
   "name": "@tboat/desktop",
   "productName": "TBoat",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "TBoat Desktop — Zero-LLM-Server AI Engineering Workbench",
   "author": "TBoat Contributors",
   "license": "AGPL-3.0-only",

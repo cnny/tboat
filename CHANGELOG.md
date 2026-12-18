@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
+### Fixed
+
+- **Desktop Multi-Tenant Compatibility Check**: Recognize `multi_tenant` capability on TBoat Cloud (`mode: "multi_tenant"`) servers in `evaluateServerCompatibility()` instead of requiring `single_company_bootstrap`, eliminating false-positive "older protocol (v2)" warning banners when connecting to `*.tboat.work` workspaces.
+
+### Added
+
+- **Move Requirements Between Sprints**: Added sprint reassignment controls in the desktop Requirement Board and Sidebar alongside matching `tboat-board` / `tboat-workbench` MCP tool guidance and 12-locale i18n updates.
+
 ## [0.1.0] - 2026-12-18
 
 Initial open-source release of **TBoat**, the Zero-LLM-Server, BYOS (Bring Your Own Subscription) collaborative engineering workbench.
