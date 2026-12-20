@@ -632,6 +632,18 @@ test('Codex finishTurn, turn_failed, and sweepIdleRuntimes reconcile stale non-a
     callbacks: { onExternalThreadId: () => undefined, onEvent: (ev) => ev3.push(ev) }
   })
   assert.equal(isRuntimeIdle(runtimes.get('rec-s3')), false)
+  // Wait for finishTurn's background thread/read reconciliation to settle before invoking the simulated future idle sweep
+  await waitFor(
+    () => {
+      const rt = runtimes.get('rec-s3') as
+        | { subagentThreads?: Map<string, { reconciling?: boolean }> }
+        | undefined
+      return rt?.subagentThreads?.get('child-zombie-no-status')?.reconciling === false
+    },
+    2_000,
+    'initial finishTurn thread/read reconciliation to settle before idle sweep'
+  )
+  assert.equal(isRuntimeIdle(runtimes.get('rec-s3')), false)
   const evictedZombie = await adapter.sweepIdleRuntimes(Date.now() + 2_000)
   assert.ok(
     evictedZombie.includes('rec-s3'),
