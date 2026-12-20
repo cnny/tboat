@@ -2393,7 +2393,9 @@ export function ChatCanvas({
               agents={msg.subagents}
               live={!settled}
               parentSessionId={sessionId}
+              parentSession={session}
               subagentSessionsById={subagentSessionsById}
+              modelCatalog={modelCatalog}
               onInspectSubagent={onInspectSubagent && (id => onInspectSubagent(id, msg.id))}
               onCancelSubagent={onCancelSubagent}
               onRespondApproval={onRespondApproval}

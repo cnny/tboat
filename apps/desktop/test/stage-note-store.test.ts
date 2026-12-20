@@ -513,38 +513,60 @@ test('StageNoteStore isolates notes per space, sanitizes traversal IDs, and avoi
   }
 })
 
-test('StageNoteStore enforces per-section and total character caps cleanly', async () => {
+test('StageNoteStore enforces per-section and total character caps cleanly and reports truncation metadata', async () => {
   const userData = await mkdtemp(path.join(os.tmpdir(), 'tboat-stage-note-caps-'))
   try {
     const spaceManager = new SpaceManager(userData)
     await spaceManager.init()
     const store = new StageNoteStore({ spaceManager })
 
+    assert.equal(STAGE_NOTE_AGENT_MAX_TOTAL_CHARS, 8_000)
+    assert.equal(STAGE_NOTE_MAX_SECTION_CHARS, 5_000)
+    assert.equal(STAGE_NOTE_MAX_TOTAL_CHARS, 16_000)
+
+    const withinBudget = await store.replaceBrief(PERSONAL_SPACE_KEY, {
+      requirementId: 'req-cap-ok',
+      stageId: 'stage-cap',
+      markdown: `## 关键文件与接口契约\n\n${'C'.repeat(4_800)}\n\n## 验证命令与结果\n\n- \`npm test\``
+    })
+    assert.equal(withinBudget.ok, true)
+    assert.equal(withinBudget.truncated, false)
+    assert.equal(withinBudget.maxChars, STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+    assert.deepEqual(withinBudget.droppedSections, [])
+    assert.ok((withinBudget.note?.markdown.length ?? 0) > 4_000)
+    assert.ok((withinBudget.note?.markdown.length ?? 0) <= STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+
+    // Single section > 5,000 chars triggers per-section truncation
     const hugeSection = 'A'.repeat(6_000)
-    const s1 = await store.upsertSection(PERSONAL_SPACE_KEY, {
+    const s1 = await store.upsertSections(PERSONAL_SPACE_KEY, {
       requirementId: 'req-cap',
       stageId: 'stage-cap',
-      section: 'summary',
-      content: hugeSection
+      sections: { summary: hugeSection }
     })
-    assert.ok(s1.markdown.length <= STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+    assert.equal(s1.ok, true)
+    assert.equal(s1.truncated, true)
+    assert.equal(s1.maxChars, STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+    assert.ok((s1.note?.sections[0]?.content.length ?? 0) <= STAGE_NOTE_MAX_SECTION_CHARS)
+    assert.ok((s1.note?.markdown.length ?? 0) <= STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
 
-    // Fill multiple large agent sections (total > 4000) + 1 short section
+    // Fill multiple large agent sections (total > 8,000) + 1 short section
     for (const key of ['decisions', 'changes', 'contracts', 'verification']) {
       await store.upsertSection(PERSONAL_SPACE_KEY, {
         requirementId: 'req-cap',
         stageId: 'stage-cap',
         section: key,
-        content: `${key}-`.repeat(600)
+        content: `${key}-`.repeat(350)
       })
     }
-    const finalSnap = await store.upsertSection(PERSONAL_SPACE_KEY, {
+    const finalRes = await store.upsertSections(PERSONAL_SPACE_KEY, {
       requirementId: 'req-cap',
       stageId: 'stage-cap',
-      section: 'risks',
-      content: 'Short blocker preserved'
+      sections: { risks: 'Short blocker preserved' }
     })
-
+    assert.equal(finalRes.ok, true)
+    assert.equal(finalRes.truncated, true)
+    assert.equal(finalRes.maxChars, STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+    const finalSnap = finalRes.note!
     assert.ok(finalSnap.markdown.length <= STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
     // Water-filling cap preserves short section untouched
     assert.equal(
@@ -552,15 +574,30 @@ test('StageNoteStore enforces per-section and total character caps cleanly', asy
       'Short blocker preserved'
     )
 
-    // Manual user edits keep generous 4,000/section and 16,000/note limits
+    // Excessive headings force dropping trailing sections and reporting `droppedSections`
+    const manySectionsMd = Array.from(
+      { length: 220 },
+      (_, idx) => `## 非常长的章节标题编号_${String(idx + 1).padStart(3, '0')}_用于触发裁剪\n\n- item ${idx + 1}`
+    ).join('\n\n')
+    const droppedRes = await store.replaceBrief(PERSONAL_SPACE_KEY, {
+      requirementId: 'req-cap-drop',
+      stageId: 'stage-cap',
+      markdown: manySectionsMd
+    })
+    assert.equal(droppedRes.ok, true)
+    assert.equal(droppedRes.truncated, true)
+    assert.ok((droppedRes.droppedSections?.length ?? 0) > 0)
+    assert.ok((droppedRes.note?.markdown.length ?? 0) <= STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+
+    // Manual user edits keep generous 5,000/section and 16,000/note limits
     const manualSnap = await store.saveFullNote(PERSONAL_SPACE_KEY, {
       requirementId: 'req-cap-manual',
       stageId: 'stage-cap',
-      markdown: `## 当前结论与状态\n\n${'U'.repeat(2_500)}\n\n## 自定义笔记\n\n${'M'.repeat(2_500)}`
+      markdown: `## 当前结论与状态\n\n${'U'.repeat(4_600)}\n\n## 自定义笔记\n\n${'M'.repeat(4_600)}`
     })
     assert.ok(manualSnap.markdown.length > STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
     assert.ok(manualSnap.markdown.length <= STAGE_NOTE_MAX_TOTAL_CHARS)
-    assert.equal(manualSnap.sections[0]!.content.length, 2_500)
+    assert.equal(manualSnap.sections[0]!.content.length, 4_600)
     assert.ok(manualSnap.sections[0]!.content.length <= STAGE_NOTE_MAX_SECTION_CHARS)
   } finally {
     await rm(userData, { recursive: true, force: true })
@@ -729,7 +766,7 @@ test('StageNoteStore supports role-adaptive briefs & sections, protects user edi
     assert.equal(staleRes.ok, false)
     assert.equal(staleRes.blocked, 'revision_conflict')
 
-    // 6. Lock prevents agent updates until unlocked or forceOverwriteUser=true
+    // 6. Lock prevents agent updates until unlocked; `preserveUserSections: true` NEVER bypasses lock
     const lockedSnap = await store.setAiAutoUpdateLocked(PERSONAL_SPACE_KEY, 'req-v2', 'st-pm', true)
     assert.equal(lockedSnap?.aiAutoUpdateLocked, true)
     const blockedByLock = await store.replaceBrief(PERSONAL_SPACE_KEY, {
@@ -740,40 +777,87 @@ test('StageNoteStore supports role-adaptive briefs & sections, protects user edi
     assert.equal(blockedByLock.ok, false)
     assert.equal(blockedByLock.blocked, 'locked')
 
-    // forceOverwriteUser allows explicit "AI 重新精简整理" even on user-edited/locked note & enforces 4,000-char cap
-    const forced = await store.replaceBrief(PERSONAL_SPACE_KEY, {
+    const blockedPreserveWhileLocked = await store.replaceBrief(PERSONAL_SPACE_KEY, {
       requirementId: 'req-v2',
       stageId: 'st-pm',
+      preserveUserSections: true,
       forceOverwriteUser: true,
-      markdown: `## 核心结论\n\n- **状态**：手动触发 AI 精简整理完成。\n\n## 范围与验收口径\n\n${'B'.repeat(4_500)}`
+      markdown: '## 范围与验收口径\n\n- compact must not bypass lock'
     })
-    assert.equal(forced.ok, true)
-    assert.equal(forced.note?.revision, 4)
-    assert.ok((forced.note?.markdown.length ?? 0) <= STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+    assert.equal(blockedPreserveWhileLocked.ok, false)
+    assert.equal(blockedPreserveWhileLocked.blocked, 'locked')
+
+    // Unlock and verify `preserveUserSections: true` preserves user-owned sections verbatim (even on heading collision or oversized agent body)
+    await store.setAiAutoUpdateLocked(PERSONAL_SPACE_KEY, 'req-v2', 'st-pm', false)
+    const preservedCompact = await store.replaceBrief(PERSONAL_SPACE_KEY, {
+      requirementId: 'req-v2',
+      stageId: 'st-pm',
+      preserveUserSections: true,
+      markdown: [
+        '## 核心结论',
+        '',
+        '- AI 尝试覆盖人工章节（应被跳过）',
+        '',
+        '## 范围与验收口径',
+        '',
+        `- ${'B'.repeat(4_800)}`,
+        '',
+        '## 验收命令与清单',
+        '',
+        `- ${'C'.repeat(4_500)}`
+      ].join('\n')
+    })
+    assert.equal(preservedCompact.ok, true)
+    assert.equal(preservedCompact.note?.revision, 4)
+    assert.deepEqual(preservedCompact.preservedUserSections, ['核心结论'])
+    assert.deepEqual(preservedCompact.skippedUserSections, ['核心结论'])
+    assert.equal(preservedCompact.truncated, true)
+    assert.equal(preservedCompact.maxChars, STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+    assert.equal(preservedCompact.note?.sectionOwners?.['核心结论'], 'user')
+    assert.equal(preservedCompact.note?.sectionOwners?.['范围与验收口径'], 'agent')
     assert.equal(
-      forced.note?.sections.find((s) => s.title === '核心结论')?.content,
-      '- **状态**：手动触发 AI 精简整理完成。'
+      preservedCompact.note?.sections.find((s) => s.title === '核心结论')?.content,
+      '- **定稿结论**：人工确认：优先执行建表再放量。'
     )
 
+    // When incoming omits the user-owned section (as compact prompt instructs), user section is still preserved verbatim
+    const preservedOmitted = await store.replaceBrief(PERSONAL_SPACE_KEY, {
+      requirementId: 'req-v2',
+      stageId: 'st-pm',
+      preserveUserSections: true,
+      markdown: '## 范围与验收口径\n\n- **校验规则**：保存与批量导入共用 `RuleValidator::check()`。'
+    })
+    assert.equal(preservedOmitted.ok, true)
+    assert.equal(preservedOmitted.note?.revision, 5)
+    assert.deepEqual(preservedOmitted.preservedUserSections, ['核心结论'])
+    assert.deepEqual(preservedOmitted.skippedUserSections, [])
+    assert.equal(preservedOmitted.truncated, false)
+    assert.equal(preservedOmitted.note?.sectionOwners?.['核心结论'], 'user')
+    assert.equal(
+      preservedOmitted.note?.sections.find((s) => s.title === '核心结论')?.content,
+      '- **定稿结论**：人工确认：优先执行建表再放量。'
+    )
+    assert.equal(preservedOmitted.note?.sections.find((s) => s.title === '验收命令与清单'), undefined)
+
     // 7. 5-revision history ring buffer + revertToPreviousRevision
-    await store.setAiAutoUpdateLocked(PERSONAL_SPACE_KEY, 'req-v2', 'st-pm', false)
     for (let i = 1; i <= 6; i += 1) {
       await store.replaceBrief(PERSONAL_SPACE_KEY, {
         requirementId: 'req-v2',
         stageId: 'st-pm',
+        forceOverwriteUser: true,
         markdown: `## 核心结论\n\n- 评审轮次 ${i}`
       })
     }
     const beforeRevert = await store.getNote(PERSONAL_SPACE_KEY, 'req-v2', 'st-pm')
-    assert.equal(beforeRevert?.revision, 10)
+    assert.equal(beforeRevert?.revision, 11)
     assert.equal(beforeRevert?.historyCount, STAGE_NOTE_MAX_HISTORY)
     const history = await store.getHistory(PERSONAL_SPACE_KEY, 'req-v2', 'st-pm')
     assert.equal(history.length, STAGE_NOTE_MAX_HISTORY)
-    assert.equal(history.at(-1)?.revision, 9)
+    assert.equal(history.at(-1)?.revision, 10)
 
     const reverted = await store.revertToPreviousRevision(PERSONAL_SPACE_KEY, 'req-v2', 'st-pm')
     assert.ok(reverted)
-    assert.equal(reverted.revision, 11)
+    assert.equal(reverted.revision, 12)
     assert.equal(reverted.historyCount, STAGE_NOTE_MAX_HISTORY - 1)
     assert.ok(reverted.markdown.includes('评审轮次 5'))
     assert.ok(!reverted.markdown.includes('评审轮次 6'))
@@ -901,4 +985,152 @@ test('Role-agnostic extractStageNotePreview renders actual ## headings (up to 4)
   })
   assert.equal(staleByTurns.stale, true)
   assert.equal(staleByTurns.reason, 'post_note_turns')
+})
+
+test('parseStageNoteMarkdown and extractStageNotePreview handle Markdown tables and fenced code blocks cleanly', () => {
+  const tableAndCodeMd = [
+    '## 验证命令与结果',
+    '',
+    '```bash',
+    '## Not a heading inside bash block',
+    'cd apps/desktop && node --import tsx --test test/stage-note-store.test.ts',
+    '```',
+    '',
+    '## 关键文件与接口契约',
+    '',
+    '| 接口 | 文件与符号 | 关键返回字段 |',
+    '| --- | :---: | ---: |',
+    '| `GET /api/v1/orders/export` | `src/orders/export.ts::exportCsv()` | `cursor`, `rows[]` |',
+    '',
+    '## 阻塞与下一步',
+    '',
+    '- 复现命令：`curl -i http://127.0.0.1:8080/health`'
+  ].join('\n')
+
+  const parsed = parseStageNoteMarkdown(tableAndCodeMd, [], '2026-12-18T10:00:00.000Z')
+  assert.equal(parsed.length, 3)
+  assert.equal(parsed[0]!.title, '验证命令与结果')
+  assert.ok(parsed[0]!.content.includes('## Not a heading inside bash block'))
+  assert.equal(parsed[1]!.title, '关键文件与接口契约')
+  assert.ok(parsed[1]!.content.includes('| `GET /api/v1/orders/export` |'))
+
+  // Section 1 has only a fenced code block -> preview falls back to section 2's table data row (skipping `| --- | :---: | ---: |` and header)
+  const preview = extractStageNotePreview(tableAndCodeMd)
+  assert.deepEqual(preview.sectionTags, ['验证命令与结果', '关键文件与接口契约', '阻塞与下一步'])
+  assert.ok(!preview.leadBullet.includes('---'), `table separator must never be picked as leadBullet: ${preview.leadBullet}`)
+  assert.ok(preview.leadBullet.includes('GET /api/v1/orders/export'))
+  assert.ok(preview.leadBullet.includes('src/orders/export.ts::exportCsv()'))
+
+  // Pipe-less table separator (`--- | ---`) is also skipped cleanly
+  const pipelessTablePreview = extractStageNotePreview(
+    [
+      '## 契约表',
+      '',
+      '字段 | 类型',
+      '--- | ---',
+      '`expectedRevision` | `number`'
+    ].join('\n')
+  )
+  assert.equal(pipelessTablePreview.leadBullet, 'expectedRevision · number')
+})
+
+test('StageNoteStore replaceBrief with preserveUserSections keeps user section order on out-of-order collisions and protects user sections under combined 16k budget', async () => {
+  const userData = await mkdtemp(path.join(os.tmpdir(), 'tboat-stage-note-preserve-edge-'))
+  try {
+    const spaceManager = new SpaceManager(userData)
+    await spaceManager.init()
+    const store = new StageNoteStore({ spaceManager })
+
+    // (a) All-user-owned note [UserA, UserB] + out-of-order colliding incoming `## UserB` -> exact no-op, same revision, exact order preserved
+    const manualSaved = await store.saveFullNote(PERSONAL_SPACE_KEY, {
+      requirementId: 'req-all-user',
+      stageId: 'st-user',
+      markdown: [
+        '## UserA',
+        '',
+        '- 人工段落 A 原文',
+        '',
+        '## UserB',
+        '',
+        '- 人工段落 B 原文'
+      ].join('\n')
+    })
+    assert.equal(manualSaved.revision, 1)
+    assert.deepEqual(
+      manualSaved.sections.map((s) => s.title),
+      ['UserA', 'UserB']
+    )
+
+    const noopCompact = await store.replaceBrief(PERSONAL_SPACE_KEY, {
+      requirementId: 'req-all-user',
+      stageId: 'st-user',
+      preserveUserSections: true,
+      markdown: '## UserB\n\n- AI attempted overwrite of UserB only'
+    })
+    assert.equal(noopCompact.ok, true)
+    assert.equal(noopCompact.note?.revision, 1, 'must not write a spurious revision when only colliding user sections appear')
+    assert.deepEqual(noopCompact.updatedSections, [])
+    assert.deepEqual(noopCompact.deletedSections, [])
+    assert.deepEqual(noopCompact.preservedUserSections, ['UserA', 'UserB'])
+    assert.deepEqual(noopCompact.skippedUserSections, ['userb'])
+    assert.deepEqual(
+      noopCompact.note?.sections.map((s) => s.title),
+      ['UserA', 'UserB'],
+      'must keep user sections in original relative order'
+    )
+    assert.equal(noopCompact.note?.markdown, manualSaved.markdown)
+
+    // (b) Combined user + agent sections exceeding 16,000 total cap: user sections remain 100% verbatim while agent sections truncate/drop
+    const userSec1Body = `U1-${'a'.repeat(4_800)}`
+    const userSec2Body = `U2-${'b'.repeat(4_800)}`
+    const userSec3Body = `U3-${'c'.repeat(4_800)}`
+    const heavyManual = await store.saveFullNote(PERSONAL_SPACE_KEY, {
+      requirementId: 'req-budget-16k',
+      stageId: 'st-budget',
+      markdown: [
+        '## 人工规范一',
+        '',
+        userSec1Body,
+        '',
+        '## 人工规范二',
+        '',
+        userSec2Body,
+        '',
+        '## 人工规范三',
+        '',
+        userSec3Body
+      ].join('\n')
+    })
+    assert.equal(heavyManual.revision, 1)
+    assert.ok(heavyManual.markdown.length > 14_000)
+    assert.ok(heavyManual.markdown.length <= STAGE_NOTE_MAX_TOTAL_CHARS)
+
+    const overflowCompact = await store.replaceBrief(PERSONAL_SPACE_KEY, {
+      requirementId: 'req-budget-16k',
+      stageId: 'st-budget',
+      preserveUserSections: true,
+      markdown: [
+        '## AI 变更记录',
+        '',
+        `A1-${'x'.repeat(3_500)}`,
+        '',
+        '## AI 验证记录',
+        '',
+        `A2-${'y'.repeat(3_500)}`
+      ].join('\n')
+    })
+    assert.equal(overflowCompact.ok, true)
+    assert.equal(overflowCompact.truncated, true)
+    assert.ok((overflowCompact.note?.markdown.length ?? 0) <= STAGE_NOTE_MAX_TOTAL_CHARS)
+    assert.deepEqual(overflowCompact.preservedUserSections, ['人工规范一', '人工规范二', '人工规范三'])
+    // Every user-owned section stays 100% verbatim and user-owned
+    assert.equal(overflowCompact.note?.sections.find((s) => s.title === '人工规范一')?.content, userSec1Body)
+    assert.equal(overflowCompact.note?.sections.find((s) => s.title === '人工规范二')?.content, userSec2Body)
+    assert.equal(overflowCompact.note?.sections.find((s) => s.title === '人工规范三')?.content, userSec3Body)
+    assert.equal(overflowCompact.note?.sectionOwners?.['人工规范一'], 'user')
+    assert.equal(overflowCompact.note?.sectionOwners?.['人工规范二'], 'user')
+    assert.equal(overflowCompact.note?.sectionOwners?.['人工规范三'], 'user')
+  } finally {
+    await rm(userData, { recursive: true, force: true })
+  }
 })

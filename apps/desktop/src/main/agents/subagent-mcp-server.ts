@@ -284,7 +284,7 @@ const STATIC_SUBAGENT_MCP_TOOLS: readonly McpToolDef[] = [
   {
     name: 'subagent_spawn',
     description:
-      'Spawn an asynchronous TBoat child subagent session on any enabled engine. Use workspace="worktree" for isolated parallel Git edits, workspace="shared" for read-only analysis or non-Git folders, or workspace="existing" with workspace_path for another allowed project/worktree. Pass request_id for idempotent retries.',
+      'Spawn an asynchronous TBoat child subagent session on any enabled engine. Use workspace="worktree" for isolated parallel Git edits (supports cross-repo project_id or workspace_path), workspace="shared" for read-only analysis or non-Git folders, or workspace="existing" with workspace_path/project_id for another allowed project or Git linked worktree. Pass request_id for idempotent retries.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -317,22 +317,27 @@ const STATIC_SUBAGENT_MCP_TOOLS: readonly McpToolDef[] = [
           type: 'string',
           enum: ['shared', 'worktree', 'existing'],
           description:
-            'Workspace mode: defaults to TBoat settings ("shared" or "worktree"). "existing" targets an explicit allowed workspace_path.'
+            'Workspace mode: defaults to TBoat settings ("shared" or "worktree"). "worktree" creates an isolated Git worktree (from the parent checkout, or from another registered TBoat project when project_id / workspace_path is supplied). "existing" targets an explicit allowed workspace_path or project_id (including registered TBoat projects, sibling worktrees, and linked Git worktrees of allowed repos).'
+        },
+        project_id: {
+          type: 'string',
+          description:
+            'Optional registered TBoat project ID (from workbench_list_local_projects) or unique project name. Use with workspace="worktree" to create an isolated cross-repo Git worktree in that project, or with workspace="existing"/"shared" to target that project directly.'
         },
         workspace_path: {
           type: 'string',
           description:
-            'Required when workspace="existing". Must be an existing directory inside a registered TBoat project, the parent workspace, or a sibling worktree.'
+            'Existing absolute directory inside a registered TBoat project, the parent workspace, a sibling worktree, or a linked Git worktree of an allowed repository. Required when workspace="existing" unless project_id is provided; also accepted with workspace="worktree" to branch a new isolated worktree from that target repository.'
         },
         base_branch: {
           type: 'string',
           description:
-            'Optional Git branch (e.g. "main" or "origin/main") to branch from when workspace="worktree".'
+            'Optional Git branch (e.g. "main" or "origin/main") in the target repository to branch from when workspace="worktree".'
         },
         copy_changes: {
           type: 'boolean',
           description:
-            'When workspace="worktree" without base_branch, whether to copy uncommitted changes from the parent checkout (default true; pass false for a clean HEAD worktree).'
+            'When workspace="worktree" without base_branch, whether to copy uncommitted changes from the target checkout (default true; pass false for a clean HEAD worktree).'
         },
         keep_open: {
           type: 'boolean',
@@ -658,7 +663,7 @@ export function buildStaticSessionStartSubagentToolsGuidance(): string {
     `  3. Always settle/collect subagent results before finishing your turn (for \`tboat_subagent\`, call \`${SUBAGENT_TOOL.wait}(mode: "all")\` or stop unneeded children via \`${SUBAGENT_TOOL.stop}\` before replying).`,
     'Available `tboat-subagent` / `tboat_subagent` MCP tools:',
     `- \`${SUBAGENT_TOOL.listEngines}\`: discover enabled/installed TBoat engines (${builtinEngines}, custom ACP) and models.`,
-    `- \`${SUBAGENT_TOOL.spawn}\`: launch an async child subagent (\`workspace: "shared"\`, \`"worktree"\` with optional \`base_branch\` / \`copy_changes\`, or \`"existing"\` with allowed \`workspace_path\`; optional \`keep_open: true\`). Children inherit your permission mode (in \`plan\` mode, isolated \`worktree\` spawns require approval) and isolated worktrees are never auto-merged—review changes via \`${SUBAGENT_TOOL.status}\` or let the user apply them in UI.`,
+    `- \`${SUBAGENT_TOOL.spawn}\`: launch an async child subagent (\`workspace: "shared"\`, \`"worktree"\` with optional \`project_id\` / \`workspace_path\` for cross-repo isolation and \`base_branch\` / \`copy_changes\`, or \`"existing"\` with allowed \`workspace_path\` / \`project_id\` including linked Git worktrees; optional \`keep_open: true\`). Children inherit your permission mode (in \`plan\` mode, isolated \`worktree\` spawns require approval) and isolated worktrees are never auto-merged—review changes via \`${SUBAGENT_TOOL.status}\` or let the user apply them in UI.`,
     `- \`${SUBAGENT_TOOL.wait}\`: event-driven wait (\`mode: "any" | "all"\`). \`mode: "all"\` returns \`all_settled\` only when every target reaches a terminal state; it wakes immediately on \`waiting_parent\` and wakes once per new human \`waiting_approval\`/\`waiting_question\` without spinning on repeat waits.`,
     `- ${inspectTools}: inspect owned children and tail cursor-paginated structured traces.`,
     `- ${controlTools} (${SUBAGENT_TOOL.approveOnce} only if enabled in Settings): follow up/steer, answer \`waiting_parent\` questions, stop a child tree (preserving worktrees), manage child approvals, or promote a child to a standalone chat.`,
@@ -2585,6 +2590,8 @@ export class SubagentMcpServer {
       role: child.subagentMeta?.role ?? null,
       engine: child.agentType,
       model: child.modelId,
+      reasoning_effort: child.reasoningEffort ?? null,
+      project_id: child.projectId ?? null,
       status,
       turn_state: child.status,
       has_pending_approval: pendingApprovals.length > 0,
@@ -2634,6 +2641,7 @@ export class SubagentMcpServer {
       engine: child.agentType,
       model: child.modelId,
       reasoning_effort: child.reasoningEffort,
+      project_id: child.projectId ?? null,
       status,
       turn_state: child.status,
       error: child.lastError ?? (effectiveReport?.outcome === 'failed' ? effectiveReport.summary : null),
@@ -2767,12 +2775,173 @@ export class SubagentMcpServer {
     }
   }
 
+  private parseGitWorktreePorcelain(
+    stdout: string
+  ): Array<{ worktreePath: string; branch: string | null; bare: boolean }> {
+    const entries: Array<{ worktreePath: string; branch: string | null; bare: boolean }> = []
+    let current: { worktreePath: string; branch: string | null; bare: boolean } | null = null
+    for (const rawLine of stdout.split(/\r?\n/)) {
+      const line = rawLine.trimEnd()
+      if (!line) {
+        if (current) {
+          entries.push(current)
+          current = null
+        }
+        continue
+      }
+      if (line.startsWith('worktree ')) {
+        if (current) entries.push(current)
+        current = {
+          worktreePath: line.slice('worktree '.length).trim(),
+          branch: null,
+          bare: false
+        }
+      } else if (current && line.startsWith('branch ')) {
+        const ref = line.slice('branch '.length).trim()
+        current.branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref || null
+      } else if (current && line === 'bare') {
+        current.bare = true
+      }
+    }
+    if (current) entries.push(current)
+    return entries
+  }
+
+  private async resolveGitWorktreeIdentity(
+    dir: string
+  ): Promise<{ topLevel: string; commonDir: string } | null> {
+    const res = await runGit(dir, ['rev-parse', '--show-toplevel', '--git-common-dir'], 5_000).catch(
+      () => null
+    )
+    if (!res) return null
+    const lines = res.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+    if (lines.length < 2) return null
+    const [rawTopLevel, rawCommonDir] = lines
+    const topLevel = await realpath(rawTopLevel!).catch(() => null)
+    const commonDir = await realpath(path.resolve(dir, rawCommonDir!)).catch(() => null)
+    if (!topLevel || !commonDir) return null
+    return { topLevel, commonDir }
+  }
+
+  private async findVerifiedLinkedWorktree(
+    commonDir: string,
+    targetTopLevel: string
+  ): Promise<{ worktreePath: string; branch: string | null; mainWorktreePath: string | null } | null> {
+    const listRes = await runGit(
+      commonDir,
+      ['--git-dir', commonDir, 'worktree', 'list', '--porcelain'],
+      5_000
+    ).catch(() => null)
+    if (!listRes) return null
+    const parsed = this.parseGitWorktreePorcelain(listRes.stdout)
+    let mainWorktreePath: string | null = null
+    let matched: { worktreePath: string; branch: string | null } | null = null
+    for (const entry of parsed) {
+      if (entry.bare || !entry.worktreePath) continue
+      const canonical = await realpath(entry.worktreePath).catch(() => null)
+      if (!canonical) continue
+      if (!mainWorktreePath) mainWorktreePath = canonical
+      if (canonical === targetTopLevel) {
+        matched = { worktreePath: canonical, branch: entry.branch }
+      }
+    }
+    return matched ? { ...matched, mainWorktreePath } : null
+  }
+
+  private resolveTargetProject(
+    callerSession: LocalSession,
+    rawProjectId: string
+  ): { project: Project } | { error: ToolOutcome } {
+    const activeProjects = (this.listProjects?.(callerSession.spaceKey) ?? []).filter(
+      (p): p is Project & { folderPath: string } =>
+        !p.archived && typeof p.folderPath === 'string' && p.folderPath.trim().length > 0
+    )
+    const exactId = activeProjects.find((p) => p.id === rawProjectId)
+    if (exactId) return { project: exactId }
+
+    const needle = rawProjectId.trim().toLowerCase()
+    const byName = activeProjects.filter((p) => p.name.trim().toLowerCase() === needle)
+    if (byName.length === 1) return { project: byName[0]! }
+
+    return {
+      error: {
+        isError: true,
+        data: {
+          ok: false,
+          code: 'project_not_found',
+          error:
+            byName.length > 1
+              ? `Ambiguous project_id "${rawProjectId}" matched multiple TBoat projects. Pass an exact project ID from available_projects.`
+              : `Unknown or archived TBoat project "${rawProjectId}". Pass a registered project ID or workspace_path.`,
+          available_projects: activeProjects.slice(0, 30).map((p) => ({
+            id: p.id,
+            name: p.name,
+            folder_path: p.folderPath
+          }))
+        }
+      }
+    }
+  }
+
+  private async resolveProjectDefaultCheckout(
+    callerSession: LocalSession,
+    project: Project
+  ): Promise<{ rawPath: string; worktreePath: string | null; worktreeBranch: string | null }> {
+    const isExistingDir = async (dir: string | null | undefined): Promise<boolean> => {
+      if (!dir) return false
+      try {
+        const resolved = await realpath(dir)
+        return (await lstat(resolved)).isDirectory()
+      } catch {
+        return false
+      }
+    }
+
+    if (
+      callerSession.projectId === project.id &&
+      callerSession.workspacePath &&
+      (await isExistingDir(callerSession.workspacePath))
+    ) {
+      return {
+        rawPath: callerSession.workspacePath,
+        worktreePath: callerSession.worktreePath ?? null,
+        worktreeBranch: callerSession.worktreeBranch ?? null
+      }
+    }
+
+    const mount = (callerSession.additionalProjects ?? []).find(
+      (m) => m.projectId === project.id && m.workspacePath
+    )
+    if (mount?.workspacePath && (await isExistingDir(mount.workspacePath))) {
+      return {
+        rawPath: mount.workspacePath,
+        worktreePath: mount.worktreePath ?? null,
+        worktreeBranch: mount.worktreeBranch ?? null
+      }
+    }
+
+    return {
+      rawPath: project.folderPath ?? '',
+      worktreePath: null,
+      worktreeBranch: null
+    }
+  }
+
   private async resolveAllowedExistingWorkspace(
     callerSession: LocalSession,
     binding: SubagentTokenBinding,
-    rawPath: string
+    rawPath: string,
+    options?: { expectedProject?: Project }
   ): Promise<
-    | { workspacePath: string; worktreePath: string | null; worktreeBranch: string | null }
+    | {
+        workspacePath: string
+        worktreePath: string | null
+        worktreeBranch: string | null
+        projectId: string | null
+      }
     | { error: ToolOutcome }
   > {
     if (!path.isAbsolute(rawPath)) {
@@ -2816,25 +2985,32 @@ export class SubagentMcpServer {
       }
     }
 
+    const activeProjects = (this.listProjects?.(callerSession.spaceKey) ?? []).filter(
+      (p): p is Project & { folderPath: string } =>
+        !p.archived && typeof p.folderPath === 'string' && p.folderPath.trim().length > 0
+    )
     const candidateRoots: string[] = []
-    if (callerSession.workspacePath) candidateRoots.push(callerSession.workspacePath)
-    if (callerSession.personalWorktree?.workspacePath) {
-      candidateRoots.push(callerSession.personalWorktree.workspacePath)
+    const gitProbeRoots: string[] = []
+    const addRoot = (dir: string | null | undefined, probeGit = false) => {
+      if (!dir) return
+      candidateRoots.push(dir)
+      if (probeGit) gitProbeRoots.push(dir)
     }
-    if (callerSession.personalWorktree?.sourcePath) {
-      candidateRoots.push(callerSession.personalWorktree.sourcePath)
-    }
-    if (callerSession.personalWorktree?.root) {
-      candidateRoots.push(callerSession.personalWorktree.root)
-    }
+
+    addRoot(callerSession.workspacePath, true)
+    addRoot(callerSession.worktreePath, true)
+    addRoot(callerSession.personalWorktree?.workspacePath, true)
+    addRoot(callerSession.personalWorktree?.sourcePath, true)
+    addRoot(callerSession.personalWorktree?.root, true)
     for (const dir of callerSession.additionalDirectories ?? []) {
-      if (dir) candidateRoots.push(dir)
+      addRoot(dir)
     }
     for (const mount of callerSession.additionalProjects ?? []) {
-      if (mount.workspacePath) candidateRoots.push(mount.workspacePath)
+      addRoot(mount.workspacePath, true)
+      addRoot(mount.worktreePath, true)
     }
-    for (const proj of this.listProjects?.(callerSession.spaceKey) ?? []) {
-      if (!proj.archived && proj.folderPath) candidateRoots.push(proj.folderPath)
+    for (const proj of activeProjects) {
+      addRoot(proj.folderPath)
     }
 
     const worktreeSessions: LocalSession[] = []
@@ -2843,13 +3019,10 @@ export class SubagentMcpServer {
       .listSubagentSessions(binding.rootSessionId)
       .catch(() => [])
     for (const sibling of rootChildren) {
-      if (sibling.workspacePath) candidateRoots.push(sibling.workspacePath)
-      if (sibling.personalWorktree?.workspacePath) {
-        candidateRoots.push(sibling.personalWorktree.workspacePath)
-      }
-      if (sibling.personalWorktree?.root) {
-        candidateRoots.push(sibling.personalWorktree.root)
-      }
+      addRoot(sibling.workspacePath, true)
+      addRoot(sibling.worktreePath, true)
+      addRoot(sibling.personalWorktree?.workspacePath, true)
+      addRoot(sibling.personalWorktree?.root, true)
       if (sibling.personalWorktree) worktreeSessions.push(sibling)
     }
 
@@ -2861,9 +3034,63 @@ export class SubagentMcpServer {
       canonicalRoots.push(resolved)
     }
 
-    const allowed = canonicalRoots.some(
-      (root) => resolvedTarget === root || resolvedTarget.startsWith(root + path.sep)
-    )
+    const isInside = (target: string, root: string): boolean =>
+      target === root || target.startsWith(root + path.sep)
+
+    const canonicalProjects: Array<{ project: Project; canonicalPath: string }> = []
+    for (const proj of activeProjects) {
+      const canonicalPath = await realpath(proj.folderPath).catch(() => null)
+      if (canonicalPath && canonicalPath !== path.parse(canonicalPath).root) {
+        canonicalProjects.push({ project: proj, canonicalPath })
+      }
+    }
+    canonicalProjects.sort((a, b) => b.canonicalPath.length - a.canonicalPath.length)
+
+    const matchProjectForPath = (targetPath: string | null): string | null => {
+      if (!targetPath) return null
+      for (const entry of canonicalProjects) {
+        if (isInside(targetPath, entry.canonicalPath)) return entry.project.id
+      }
+      return null
+    }
+
+    let allowed = canonicalRoots.some((root) => isInside(resolvedTarget, root))
+    let targetGitIdentity: { topLevel: string; commonDir: string } | null = null
+    let verifiedLinkedWorktree: {
+      worktreePath: string
+      branch: string | null
+      mainWorktreePath: string | null
+    } | null = null
+
+    if (!allowed) {
+      targetGitIdentity = await this.resolveGitWorktreeIdentity(resolvedTarget)
+      if (targetGitIdentity && isInside(resolvedTarget, targetGitIdentity.topLevel)) {
+        const { topLevel, commonDir } = targetGitIdentity
+        let commonDirAllowed = canonicalRoots.some((root) => isInside(commonDir, root))
+        if (!commonDirAllowed) {
+          for (const probeRoot of new Set(gitProbeRoots)) {
+            const canonicalProbe = await realpath(probeRoot).catch(() => null)
+            if (!canonicalProbe || canonicalProbe === path.parse(canonicalProbe).root) continue
+            const probeIdentity = await this.resolveGitWorktreeIdentity(canonicalProbe)
+            if (
+              probeIdentity &&
+              probeIdentity.commonDir === commonDir &&
+              probeIdentity.topLevel === canonicalProbe
+            ) {
+              commonDirAllowed = true
+              break
+            }
+          }
+        }
+        if (commonDirAllowed) {
+          verifiedLinkedWorktree = await this.findVerifiedLinkedWorktree(commonDir, topLevel)
+          if (verifiedLinkedWorktree) {
+            allowed = true
+          }
+        }
+      }
+    }
+
     if (!allowed) {
       return {
         error: {
@@ -2871,7 +3098,65 @@ export class SubagentMcpServer {
           data: {
             ok: false,
             code: 'workspace_path_forbidden',
-            error: `workspace_path "${rawPath}" is outside allowed TBoat projects, parent workspace, and sibling worktrees.`
+            error: `workspace_path "${rawPath}" is outside allowed TBoat projects, parent workspace, sibling worktrees, and linked Git worktrees of allowed repositories.`
+          }
+        }
+      }
+    }
+
+    if (options?.expectedProject) {
+      const expected = options.expectedProject
+      const expectedCanonical = expected.folderPath
+        ? await realpath(expected.folderPath).catch(() => null)
+        : null
+      const expectedMountRoots: string[] = []
+      if (expectedCanonical) expectedMountRoots.push(expectedCanonical)
+      if (callerSession.projectId === expected.id && callerSession.workspacePath) {
+        const callerCanonical = await realpath(callerSession.workspacePath).catch(() => null)
+        if (callerCanonical) expectedMountRoots.push(callerCanonical)
+      }
+      for (const mount of callerSession.additionalProjects ?? []) {
+        if (mount.projectId !== expected.id) continue
+        if (mount.workspacePath) {
+          const mc = await realpath(mount.workspacePath).catch(() => null)
+          if (mc) expectedMountRoots.push(mc)
+        }
+        if (mount.worktreePath) {
+          const mwc = await realpath(mount.worktreePath).catch(() => null)
+          if (mwc) expectedMountRoots.push(mwc)
+        }
+      }
+
+      let belongsToExpected = expectedMountRoots.some((root) => isInside(resolvedTarget, root))
+      if (!belongsToExpected && expectedCanonical) {
+        const expectedGit = await this.resolveGitWorktreeIdentity(expectedCanonical)
+        if (expectedGit) {
+          targetGitIdentity ??= await this.resolveGitWorktreeIdentity(resolvedTarget)
+          if (
+            targetGitIdentity &&
+            targetGitIdentity.commonDir === expectedGit.commonDir &&
+            isInside(resolvedTarget, targetGitIdentity.topLevel)
+          ) {
+            verifiedLinkedWorktree ??= await this.findVerifiedLinkedWorktree(
+              expectedGit.commonDir,
+              targetGitIdentity.topLevel
+            )
+            if (verifiedLinkedWorktree) {
+              belongsToExpected = true
+            }
+          }
+        }
+      }
+
+      if (!belongsToExpected) {
+        return {
+          error: {
+            isError: true,
+            data: {
+              ok: false,
+              code: 'workspace_path_forbidden',
+              error: `workspace_path "${rawPath}" does not belong to TBoat project "${expected.name}" (${expected.id}).`
+            }
           }
         }
       }
@@ -2879,21 +3164,91 @@ export class SubagentMcpServer {
 
     let matchedWorktreePath: string | null = null
     let matchedWorktreeBranch: string | null = null
+    let matchedProjectId: string | null = options?.expectedProject?.id ?? null
+
     for (const s of worktreeSessions) {
       const wtRoot = s.personalWorktree?.root
         ? await realpath(s.personalWorktree.root).catch(() => null)
         : null
-      if (wtRoot && (resolvedTarget === wtRoot || resolvedTarget.startsWith(wtRoot + path.sep))) {
+      if (wtRoot && isInside(resolvedTarget, wtRoot)) {
         matchedWorktreePath = s.personalWorktree!.root
         matchedWorktreeBranch = s.personalWorktree!.branch
+        if (!matchedProjectId && s.projectId) matchedProjectId = s.projectId
         break
+      }
+    }
+
+    if (!matchedWorktreePath && callerSession.worktreePath) {
+      const callerWt = await realpath(callerSession.worktreePath).catch(() => null)
+      if (callerWt && isInside(resolvedTarget, callerWt)) {
+        matchedWorktreePath = callerWt
+        matchedWorktreeBranch = callerSession.worktreeBranch ?? null
+        if (!matchedProjectId && callerSession.projectId) matchedProjectId = callerSession.projectId
+      }
+    }
+
+    if (!matchedWorktreePath || !matchedProjectId) {
+      for (const mount of callerSession.additionalProjects ?? []) {
+        const mountWt = mount.worktreePath
+          ? await realpath(mount.worktreePath).catch(() => null)
+          : null
+        const mountWs = mount.workspacePath
+          ? await realpath(mount.workspacePath).catch(() => null)
+          : null
+        if (mountWt && isInside(resolvedTarget, mountWt)) {
+          if (!matchedWorktreePath) {
+            matchedWorktreePath = mountWt
+            matchedWorktreeBranch = mount.worktreeBranch ?? null
+          }
+          if (!matchedProjectId) matchedProjectId = mount.projectId
+          break
+        }
+        if (mountWs && isInside(resolvedTarget, mountWs) && !matchedProjectId) {
+          matchedProjectId = mount.projectId
+        }
+      }
+    }
+
+    if (verifiedLinkedWorktree) {
+      if (!matchedWorktreePath) {
+        matchedWorktreePath = verifiedLinkedWorktree.worktreePath
+        matchedWorktreeBranch = verifiedLinkedWorktree.branch
+      }
+      if (!matchedProjectId) {
+        matchedProjectId =
+          matchProjectForPath(verifiedLinkedWorktree.mainWorktreePath) ??
+          (targetGitIdentity ? matchProjectForPath(path.dirname(targetGitIdentity.commonDir)) : null)
+      }
+    }
+
+    if (!matchedProjectId) {
+      matchedProjectId = matchProjectForPath(resolvedTarget)
+    }
+
+    if (!matchedWorktreePath) {
+      const probeGit = targetGitIdentity ?? (await this.resolveGitWorktreeIdentity(resolvedTarget))
+      if (probeGit && isInside(resolvedTarget, probeGit.topLevel)) {
+        const mainRepoGuess = path.dirname(probeGit.commonDir)
+        if (probeGit.topLevel !== mainRepoGuess) {
+          const verified = await this.findVerifiedLinkedWorktree(probeGit.commonDir, probeGit.topLevel)
+          if (verified) {
+            matchedWorktreePath = verified.worktreePath
+            matchedWorktreeBranch = verified.branch
+            if (!matchedProjectId) {
+              matchedProjectId =
+                matchProjectForPath(verified.mainWorktreePath) ??
+                matchProjectForPath(mainRepoGuess)
+            }
+          }
+        }
       }
     }
 
     return {
       workspacePath: resolvedTarget,
       worktreePath: matchedWorktreePath,
-      worktreeBranch: matchedWorktreeBranch
+      worktreeBranch: matchedWorktreeBranch,
+      projectId: matchedProjectId
     }
   }
 
@@ -2968,6 +3323,7 @@ export class SubagentMcpServer {
     const model = optionalString(args, 'model')
     const rawEffort = optionalString(args, 'reasoning_effort')
     const explicitWorkspace = optionalString(args, 'workspace')
+    const rawProjectId = optionalString(args, 'project_id')
     const rawWorkspacePath = optionalString(args, 'workspace_path')
     const baseBranch = optionalString(args, 'base_branch')
     const copyChanges = optionalBoolean(args, 'copy_changes') ?? true
@@ -3036,13 +3392,13 @@ export class SubagentMcpServer {
         }
       }
     }
-    if (explicitWorkspace === 'existing' && !rawWorkspacePath) {
+    if (explicitWorkspace === 'existing' && !rawWorkspacePath && !rawProjectId) {
       return {
         isError: true,
         data: {
           ok: false,
           code: 'invalid_argument',
-          error: 'workspace_path is required when workspace is "existing".'
+          error: 'workspace_path or project_id is required when workspace is "existing".'
         }
       }
     }
@@ -3194,36 +3550,88 @@ export class SubagentMcpServer {
         }
       }
 
+      let targetProject: Project | undefined
+      if (rawProjectId) {
+        const projRes = this.resolveTargetProject(callerSession, rawProjectId)
+        if ('error' in projRes) return projRes.error
+        targetProject = projRes.project
+      }
+
       let createdWorktree: PersonalWorktree | undefined
+      let resolvedProjectId: string | null = targetProject?.id ?? callerSession.projectId
       let resolvedWorkspacePath: string | null = callerSession.workspacePath
       let resolvedWorktreePath: string | null = callerSession.worktreePath ?? null
       let resolvedWorktreeBranch: string | null = callerSession.worktreeBranch ?? null
+      const hasExplicitTarget = Boolean(rawWorkspacePath || targetProject)
 
-      if (rawWorkspace === 'existing') {
-        const existingCheck = await this.resolveAllowedExistingWorkspace(
+      const resolveExplicitTargetCheckout = async (): Promise<
+        | {
+            workspacePath: string
+            worktreePath: string | null
+            worktreeBranch: string | null
+            projectId: string | null
+          }
+        | { error: ToolOutcome }
+      > => {
+        if (rawWorkspacePath) {
+          return this.resolveAllowedExistingWorkspace(callerSession, binding, rawWorkspacePath, {
+            expectedProject: targetProject
+          })
+        }
+        const defaultCheckout = await this.resolveProjectDefaultCheckout(callerSession, targetProject!)
+        const checked = await this.resolveAllowedExistingWorkspace(
           callerSession,
           binding,
-          rawWorkspacePath!
+          defaultCheckout.rawPath,
+          { expectedProject: targetProject }
         )
+        if ('error' in checked) return checked
+        return {
+          workspacePath: checked.workspacePath,
+          worktreePath: checked.worktreePath ?? defaultCheckout.worktreePath,
+          worktreeBranch: checked.worktreeBranch ?? defaultCheckout.worktreeBranch,
+          projectId: checked.projectId ?? targetProject!.id
+        }
+      }
+
+      if (rawWorkspace === 'existing') {
+        const existingCheck = await resolveExplicitTargetCheckout()
         if ('error' in existingCheck) return existingCheck.error
         resolvedWorkspacePath = existingCheck.workspacePath
         resolvedWorktreePath = existingCheck.worktreePath
         resolvedWorktreeBranch = existingCheck.worktreeBranch
+        resolvedProjectId = existingCheck.projectId ?? targetProject?.id ?? callerSession.projectId
       } else if (rawWorkspace === 'worktree') {
-        if (!callerSession.workspacePath || !this.personalWorktrees) {
+        let worktreeSourcePath = callerSession.workspacePath
+        let worktreeSourceBranch: string | null =
+          callerSession.worktreePath === callerSession.workspacePath
+            ? (callerSession.worktreeBranch ?? null)
+            : null
+        if (hasExplicitTarget) {
+          const targetCheck = await resolveExplicitTargetCheckout()
+          if ('error' in targetCheck) return targetCheck.error
+          worktreeSourcePath = targetCheck.workspacePath
+          worktreeSourceBranch =
+            targetCheck.worktreePath && targetCheck.worktreePath === targetCheck.workspacePath
+              ? targetCheck.worktreeBranch
+              : null
+          resolvedProjectId = targetCheck.projectId ?? targetProject?.id ?? callerSession.projectId
+        }
+        if (!worktreeSourcePath || !this.personalWorktrees) {
           return {
             isError: true,
             data: {
               ok: false,
               code: 'worktree_unavailable',
-              error:
-                'Parent session has no local Git workspace available for worktree isolation. Retry with workspace: "shared".',
+              error: hasExplicitTarget
+                ? 'Target workspace has no local Git checkout available for worktree isolation. Retry with workspace: "existing" or "shared".'
+                : 'Parent session has no local Git workspace available for worktree isolation. Retry with workspace: "shared" or pass project_id / workspace_path.',
               suggestion: 'workspace: "shared"'
             }
           }
         }
         const hasCommit = await runGit(
-          callerSession.workspacePath,
+          worktreeSourcePath,
           ['rev-parse', '--verify', 'HEAD^{commit}'],
           10_000
         )
@@ -3235,27 +3643,23 @@ export class SubagentMcpServer {
             data: {
               ok: false,
               code: 'worktree_unavailable',
-              error:
-                'Parent workspace is not a Git repository with at least one commit. Retry with workspace: "shared".',
+              error: hasExplicitTarget
+                ? `Target workspace "${worktreeSourcePath}" is not a Git repository with at least one commit. Retry with workspace: "existing" or "shared".`
+                : 'Parent workspace is not a Git repository with at least one commit. Retry with workspace: "shared".',
               suggestion: 'workspace: "shared"'
             }
           }
         }
         try {
-          // Match isolateSession guard: only pass sourceBranch when callerSession is actively checked out in that worktree.
-          const sourceBranch =
-            callerSession.worktreePath === callerSession.workspacePath
-              ? callerSession.worktreeBranch
-              : null
-          // Pass parent = undefined so item.sourcePath targets the parent session's checkout directly.
+          // Pass parent = undefined so item.sourcePath targets the resolved source checkout directly.
           createdWorktree = await this.personalWorktrees.create(
-            callerSession.workspacePath,
+            worktreeSourcePath,
             {
               copyChanges: baseBranch ? false : copyChanges,
               ...(baseBranch ? { baseBranch } : {})
             },
             undefined,
-            sourceBranch
+            worktreeSourceBranch
           )
           resolvedWorkspacePath = createdWorktree.workspacePath
           resolvedWorktreePath = createdWorktree.root
@@ -3271,6 +3675,13 @@ export class SubagentMcpServer {
             }
           }
         }
+      } else if (hasExplicitTarget) {
+        const targetCheck = await resolveExplicitTargetCheckout()
+        if ('error' in targetCheck) return targetCheck.error
+        resolvedWorkspacePath = targetCheck.workspacePath
+        resolvedWorktreePath = targetCheck.worktreePath
+        resolvedWorktreeBranch = targetCheck.worktreeBranch
+        resolvedProjectId = targetCheck.projectId ?? targetProject?.id ?? callerSession.projectId
       }
 
       const cleanupUnusedWorktree = async () => {
@@ -3284,9 +3695,51 @@ export class SubagentMcpServer {
       }
 
       const parentMessageId = this.engine.getActiveAssistantMessageId(binding.sessionId)
-      const resolvedModelId = model ?? settings.defaultModelByAgent[engineKind] ?? null
+      const catalogModels = targetCatalog?.models ?? []
+      const isSupportedModel = (id: string | null | undefined): id is string =>
+        Boolean(id && (catalogModels.length === 0 || catalogModels.some((m) => m.id === id)))
+      const inheritedCallerModel =
+        engineKind === callerSession.agentType && isSupportedModel(callerSession.modelId)
+          ? callerSession.modelId
+          : null
+      const configuredDefaultModel = isSupportedModel(settings.defaultModelByAgent[engineKind])
+        ? settings.defaultModelByAgent[engineKind]!
+        : null
+      const resolvedModelId =
+        model ??
+        inheritedCallerModel ??
+        configuredDefaultModel ??
+        targetCatalog?.defaultModelId ??
+        catalogModels[0]?.id ??
+        null
+      const resolvedModelOption = resolvedModelId
+        ? catalogModels.find((m) => m.id === resolvedModelId)
+        : undefined
+      const isSupportedEffort = (
+        effort: ReasoningEffort | null | undefined
+      ): effort is ReasoningEffort =>
+        Boolean(
+          effort &&
+            (!resolvedModelOption ||
+              resolvedModelOption.efforts.length === 0 ||
+              resolvedModelOption.efforts.includes(effort))
+        )
+      const inheritedCallerEffort =
+        engineKind === callerSession.agentType &&
+        resolvedModelId === callerSession.modelId &&
+        isSupportedEffort(callerSession.reasoningEffort)
+          ? callerSession.reasoningEffort
+          : null
+      const configuredDefaultEffort = isSupportedEffort(settings.defaultEffortByAgent[engineKind])
+        ? settings.defaultEffortByAgent[engineKind]!
+        : null
       const resolvedEffort =
-        (rawEffort as ReasoningEffort | undefined) ?? settings.defaultEffortByAgent[engineKind] ?? null
+        (rawEffort as ReasoningEffort | undefined) ??
+        inheritedCallerEffort ??
+        configuredDefaultEffort ??
+        (isSupportedEffort(resolvedModelOption?.defaultEffort)
+          ? resolvedModelOption!.defaultEffort!
+          : null)
       const resolvedServiceTier =
         engineKind === callerSession.agentType
           ? callerSession.serviceTier
@@ -3302,7 +3755,7 @@ export class SubagentMcpServer {
             reasoningEffort: resolvedEffort,
             serviceTier: resolvedServiceTier,
             permissionMode: callerSession.permissionMode,
-            projectId: callerSession.projectId,
+            projectId: resolvedProjectId,
             workspacePath: resolvedWorkspacePath,
             worktreePath: resolvedWorktreePath,
             worktreeBranch: resolvedWorktreeBranch,
@@ -3328,7 +3781,7 @@ export class SubagentMcpServer {
           },
           createdWorktree,
           undefined,
-          rawWorkspace === 'shared'
+          rawWorkspace === 'shared' && !hasExplicitTarget
             ? {
                 additionalDirectories: callerSession.additionalDirectories,
                 additionalProjects: callerSession.additionalProjects
@@ -3359,6 +3812,7 @@ export class SubagentMcpServer {
         role,
         title: child.title,
         model: child.modelId ?? undefined,
+        reasoningEffort: child.reasoningEffort ?? null,
         workspacePath: child.workspacePath,
         worktreeBranch: child.worktreeBranch,
         status: 'running',
@@ -3413,12 +3867,17 @@ export class SubagentMcpServer {
         session_id: child.id,
         engine: child.agentType,
         model: child.modelId,
+        ...(resolvedModelOption?.displayName && resolvedModelOption.displayName !== child.modelId
+          ? { model_display_name: resolvedModelOption.displayName }
+          : {}),
         reasoning_effort: child.reasoningEffort,
         title: child.title,
         role,
+        ...(child.projectId ? { project_id: child.projectId } : {}),
         workspace: rawWorkspace,
         workspace_path: child.workspacePath,
         worktree_branch: child.worktreeBranch,
+        ...(createdWorktree ? { worktree_source_path: createdWorktree.sourcePath } : {}),
         ...(keepOpen ? { keep_open: true } : {}),
         ...(rawWorkspace === 'shared'
           ? { coordination_hint: buildSharedWorkspaceCoordinationHint() }

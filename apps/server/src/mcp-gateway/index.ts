@@ -9,7 +9,6 @@ import {
   StageHandoffGitRefSchema,
   MessageKindSchema,
   WorkflowCardKindSchema,
-  getUnfinishedDependencies,
   hasMinimumRole,
   normalizeGitRemote,
   scanKnowledgeSecrets,
@@ -652,10 +651,6 @@ function createMcpServerForRequest(
                 stepIndex: s.stepIndex,
                 status: s.status,
                 dependsOnStageIds: s.dependsOnStageIds ?? [],
-                waitingForStageIds: getUnfinishedDependencies(
-                  hydrated.stages,
-                  s.id,
-                ).map((dependency) => dependency.id),
                 blockedReason: s.blockedReason ?? null,
                 assigneeUserId: s.assigneeUserId,
                 assigneeDisplayName: s.assigneeDisplayName,

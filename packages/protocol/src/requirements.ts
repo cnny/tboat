@@ -361,7 +361,9 @@ export function deriveRequirementFlowSummary(
   const completedStages = ordered.filter((s) => s.status === 'done');
   const nextPendingStage =
     ordered.find((s) => (s.status ?? 'pending') === 'pending' &&
-      !getUnfinishedDependencies(ordered, s.id).length) ?? null;
+      !getUnfinishedDependencies(ordered, s.id).length) ??
+    ordered.find((s) => (s.status ?? 'pending') === 'pending') ??
+    null;
   const status = deriveRequirementStatus(stages, opts);
 
   let phase: RequirementFlowPhase;
@@ -455,7 +457,6 @@ export function deriveMyRequirementPerspective(
 
   const hasUpstreamHandoff = Boolean(
     primaryStage?.status === 'pending' &&
-      !getUnfinishedDependencies(orderedStages, primaryStage.id).length &&
       (requirement.latestHandoffs ?? []).some((h) =>
         h.handoffKind === 'stage_complete' && isHandoffForStage(h, primaryStage, orderedStages),
       ),

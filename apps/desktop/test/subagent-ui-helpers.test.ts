@@ -375,7 +375,7 @@ test('summarizeToolActivity formats all 14 tboat-subagent tools, ask_parent ques
   )
   assert.equal(waitSingleZh.target, 'child-only-1')
 
-  // Spawn formats "title (engine)" cleanly
+  // Spawn formats "title (engine)" and "title (engine · model)" cleanly
   const spawnZh = summarizeToolActivity(
     'mcp_tboat-subagent_subagent_spawn',
     undefined,
@@ -384,6 +384,15 @@ test('summarizeToolActivity formats all 14 tboat-subagent tools, ask_parent ques
   )
   assert.equal(spawnZh.verb, '启动子 Agent')
   assert.equal(spawnZh.target, 'API Auditor (codex)')
+
+  const spawnWithModelZh = summarizeToolActivity(
+    'mcp_tboat-subagent_subagent_spawn',
+    undefined,
+    'other',
+    JSON.stringify({ title: 'API Auditor', engine: 'codex', model: 'gpt-5.4' })
+  )
+  assert.equal(spawnWithModelZh.verb, '启动子 Agent')
+  assert.equal(spawnWithModelZh.target, 'API Auditor (codex · gpt-5.4)')
 
   // English locale
   setLocale('en')
@@ -1154,4 +1163,95 @@ test('SubagentList observability helpers surface workspace isolation, background
     'Verify MCP URI support',
     'Encrypted message must be skipped in favor of clean description'
   )
+})
+
+test('resolveSubagentModelInfo resolves catalog display names, variantMap efforts, and native inherit fallbacks', async () => {
+  const { resolveSubagentModelInfo } = await loadSubagentListHelpers()
+  const modelCatalog = {
+    antigravity: {
+      agentType: 'antigravity' as const,
+      defaultModelId: 'MODEL_PLACEHOLDER_M26',
+      fetchedAt: new Date().toISOString(),
+      models: [
+        {
+          id: 'MODEL_PLACEHOLDER_M26',
+          displayName: 'Gemini 4 Neon',
+          isDefault: true,
+          efforts: ['low', 'medium', 'high', 'xhigh'] as const,
+          defaultEffort: 'high' as const,
+          variantMap: {
+            high: 'MODEL_PLACEHOLDER_M26_HIGH',
+            xhigh: 'MODEL_PLACEHOLDER_M26_XHIGH'
+          }
+        }
+      ]
+    },
+    codex: {
+      agentType: 'codex' as const,
+      defaultModelId: 'gpt-5.4',
+      fetchedAt: new Date().toISOString(),
+      models: [
+        {
+          id: 'gpt-5.4',
+          displayName: 'GPT-5.4',
+          isDefault: true,
+          efforts: ['low', 'medium', 'high', 'xhigh'] as const,
+          defaultEffort: 'medium' as const
+        }
+      ]
+    }
+  }
+
+  // 1. TBoat subagent maps opaque catalog ID to displayName + effort
+  const agyChild = makeChildSession({
+    agentType: 'antigravity',
+    modelId: 'MODEL_PLACEHOLDER_M26',
+    reasoningEffort: 'xhigh'
+  })
+  const agyInfo = resolveSubagentModelInfo(
+    { source: 'tboat', agentType: 'antigravity', model: 'MODEL_PLACEHOLDER_M26', reasoningEffort: 'xhigh' },
+    agyChild,
+    modelCatalog as never
+  )
+  assert.equal(agyInfo.modelDisplayName, 'Gemini 4 Neon')
+  assert.equal(agyInfo.compactLabel, 'Gemini 4 Neon · Extra High')
+  assert.equal(agyInfo.fullLabel, 'Antigravity · Gemini 4 Neon · Extra High')
+  assert.equal(agyInfo.hint, 'Antigravity · Gemini 4 Neon (MODEL_PLACEHOLDER_M26) · Extra High')
+
+  // 2. Concrete variantMap ID resolves both displayName and effort even without childSession
+  const variantInfo = resolveSubagentModelInfo(
+    { source: 'native', agentType: 'antigravity', model: 'MODEL_PLACEHOLDER_M26_HIGH' },
+    null,
+    modelCatalog as never
+  )
+  assert.equal(variantInfo.modelDisplayName, 'Gemini 4 Neon')
+  assert.equal(variantInfo.reasoningEffort, 'high')
+  assert.equal(variantInfo.compactLabel, 'Gemini 4 Neon · High')
+
+  // 3. Native subagent with "inherit" or omitted model resolves from parentSession
+  const parentSession = {
+    agentType: 'codex' as const,
+    modelId: 'gpt-5.4',
+    reasoningEffort: 'high' as const
+  }
+  const inheritedNative = resolveSubagentModelInfo(
+    { source: 'native', agentType: 'codex', model: 'inherit' },
+    null,
+    modelCatalog as never,
+    parentSession
+  )
+  assert.equal(inheritedNative.modelDisplayName, 'GPT-5.4')
+  assert.equal(inheritedNative.compactLabel, 'GPT-5.4 · High')
+  assert.equal(inheritedNative.fullLabel, 'Codex · GPT-5.4 · High')
+
+  // 4. TBoat subagent without model does NOT inherit unrelated parent model; falls back to engine name
+  const legacyTboat = resolveSubagentModelInfo(
+    { source: 'tboat', agentType: 'antigravity' },
+    null,
+    modelCatalog as never,
+    parentSession
+  )
+  assert.equal(legacyTboat.modelDisplayName, null)
+  assert.equal(legacyTboat.compactLabel, 'Antigravity')
+  assert.equal(legacyTboat.fullLabel, 'Antigravity')
 })

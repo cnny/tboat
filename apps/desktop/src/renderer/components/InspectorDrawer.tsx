@@ -23,6 +23,8 @@ import {
   X
 } from 'lucide-react'
 import type {
+  AgentKind,
+  AgentModelCatalog,
   AppSettings,
   ApprovalDecision,
   BrowserStateSnapshot,
@@ -97,6 +99,8 @@ interface InspectorDrawerProps {
   subagentEntries?: SubagentInspectorEntry[]
   subagentSessionsById?: Record<string, LocalSession>
   selectedSubagent?: SubagentInspectorEntry | null
+  subagentParentSession?: Pick<LocalSession, 'agentType' | 'modelId' | 'reasoningEffort'> | null
+  modelCatalog?: Partial<Record<AgentKind, AgentModelCatalog>>
   subagentHistoryTime?: string
   subagentParentTurnLive?: boolean
   onReturnToLatest?: () => void
@@ -863,6 +867,8 @@ export function InspectorDrawer({
   subagentEntries = [],
   subagentSessionsById,
   selectedSubagent = null,
+  subagentParentSession = null,
+  modelCatalog,
   subagentHistoryTime,
   subagentParentTurnLive,
   onReturnToLatest,
@@ -1153,6 +1159,8 @@ export function InspectorDrawer({
                   entries={subagentEntries}
                   selectedId={selectedSubagent?.agent.id}
                   onSelect={onSelectSubagent}
+                  modelCatalog={modelCatalog}
+                  parentSession={subagentParentSession}
                 />
               )}
             </div>
@@ -1269,8 +1277,10 @@ export function InspectorDrawer({
             <SubagentInspectorPanel
               key={sessionId}
               parentSessionId={sessionId}
+              parentSession={subagentParentSession}
               entries={subagentEntries}
               subagentSessionsById={subagentSessionsById}
+              modelCatalog={modelCatalog}
               selectedEntry={selectedSubagent}
               historyTime={subagentHistoryTime}
               parentTurnLive={subagentParentTurnLive}

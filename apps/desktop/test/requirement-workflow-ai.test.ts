@@ -6589,7 +6589,8 @@ test('generateHandoffSummary: stage-note-first synthesis, QA non-dev stage, warm
       'Warm session path must NEVER dump raw 28k diffText'
     )
 
-    // 2. Cold Path B with stageNote: uses stageNote as primary source, only post-note incremental messages, NO raw diffText
+    // 2. Cold Path B with stageNote: cross-checks local working memory against post-note updates,
+    //    concise corroborating session context, AND bounded real git diff (still strictly capped well below 28k)
     capturedForkedTurns.length = 0
     capturedSendTurns.length = 0
     liveDevSession.externalThreadId = null // force cold Path B
@@ -6615,12 +6616,16 @@ test('generateHandoffSummary: stage-note-first synthesis, QA non-dev stage, warm
     assert.ok(capturedSendTurns[0]!.text.includes('POST /api/coupons/redeem'))
     assert.ok(capturedSendTurns[0]!.text.includes('POST_NOTE_INCREMENTAL_UPDATE'))
     assert.ok(
-      !capturedSendTurns[0]!.text.includes('OLD_TURN_BEFORE_NOTE_SENTINEL'),
-      'Stage-note-first cold path must not re-feed messages older than stageNote.updatedAt'
+      capturedSendTurns[0]!.text.includes('OLD_TURN_BEFORE_NOTE_SENTINEL'),
+      'Cold path must retain concise corroborating recent session context alongside working memory'
     )
     assert.ok(
-      !capturedSendTurns[0]!.text.includes('HUGE_RAW_DIFF_SENTINEL_LINE'),
-      'Stage-note-first cold path must only include lightweight diff metadata, never raw diffText'
+      capturedSendTurns[0]!.text.includes('HUGE_RAW_DIFF_SENTINEL_LINE'),
+      'Cold path must NOT starve real worktree git diff merely because a fresh stage note exists'
+    )
+    assert.ok(
+      capturedSendTurns[0]!.text.length < 22_000,
+      `Cold path with stage note + bounded diff must stay tightly capped (got ${capturedSendTurns[0]!.text.length} chars)`
     )
 
     // 3. Agent disabled + stageNote -> deterministic fallback returns stageNote.markdown directly (0 tokens)
@@ -6923,7 +6928,7 @@ test('compactStageNote generates role-adaptive Markdown in 1 turn (no regex loop
     assert.equal(capturedTurns.length, 1, 'Role-adaptive Markdown compaction runs in a single clean turn')
     assert.ok(capturedTurns[0]!.systemContext?.includes('/Users/...'))
     assert.ok(capturedTurns[0]!.systemContext?.includes('scratch'))
-    assert.ok(capturedTurns[0]!.systemContext?.includes('4000'))
+    assert.ok(capturedTurns[0]!.systemContext?.includes('8000'))
     assert.ok(compactedDev.markdown?.startsWith('## 当前方案与决策'))
     assert.ok(!compactedDev.markdown?.includes('```'))
     assert.ok(compactedDev.markdown?.includes('store_rule_lock_log'))

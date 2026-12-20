@@ -10,7 +10,7 @@ export interface StageNoteSectionDefault {
   order: number
 }
 
-export const STAGE_NOTE_AGENT_MAX_TOTAL_CHARS = 4_000
+export const STAGE_NOTE_AGENT_MAX_TOTAL_CHARS = 8_000
 export const STAGE_NOTE_USER_MAX_TOTAL_CHARS = 16_000
 
 export const STAGE_NOTE_SECTION_ORDER: readonly StageNoteStandardSectionKey[] = [
@@ -366,14 +366,21 @@ export function parseStageNoteMarkdown(
   let fenceLen = 0
 
   for (const line of lines) {
-    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/)
-    if (fenceMatch) {
-      const marker = fenceMatch[1]
-      if (!inFence) {
+    if (!inFence) {
+      const openFenceMatch = line.match(/^\s*(`{3,}|~{3,})/)
+      if (openFenceMatch) {
+        const marker = openFenceMatch[1]!
         inFence = true
-        fenceChar = marker[0]
+        fenceChar = marker[0]!
         fenceLen = marker.length
-      } else if (marker[0] === fenceChar && marker.length >= fenceLen) {
+      }
+    } else {
+      const closeFenceMatch = line.match(/^\s*(`{3,}|~{3,})\s*$/)
+      if (
+        closeFenceMatch &&
+        closeFenceMatch[1]![0] === fenceChar &&
+        closeFenceMatch[1]!.length >= fenceLen
+      ) {
         inFence = false
         fenceChar = ''
         fenceLen = 0
@@ -480,14 +487,23 @@ function stripFencedCodeBlocks(markdown: string): string {
   let fenceChar = ''
   let fenceLen = 0
   for (const line of lines) {
-    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/)
-    if (fenceMatch) {
-      const marker = fenceMatch[1]!
-      if (!inFence) {
+    if (!inFence) {
+      const openFenceMatch = line.match(/^\s*(`{3,}|~{3,})/)
+      if (openFenceMatch) {
+        const marker = openFenceMatch[1]!
         inFence = true
         fenceChar = marker[0]!
         fenceLen = marker.length
-      } else if (marker[0] === fenceChar && marker.length >= fenceLen) {
+        out.push('')
+        continue
+      }
+    } else {
+      const closeFenceMatch = line.match(/^\s*(`{3,}|~{3,})\s*$/)
+      if (
+        closeFenceMatch &&
+        closeFenceMatch[1]![0] === fenceChar &&
+        closeFenceMatch[1]!.length >= fenceLen
+      ) {
         inFence = false
         fenceChar = ''
         fenceLen = 0
@@ -495,7 +511,7 @@ function stripFencedCodeBlocks(markdown: string): string {
       out.push('')
       continue
     }
-    out.push(inFence ? '' : line)
+    out.push(line)
   }
   return out.join('\n')
 }
@@ -531,6 +547,71 @@ function formatPreviewSectionTag(rawTitle: string): string {
   return `${cleaned.slice(0, MAX_PREVIEW_TAG_CHARS - 1).trimEnd()}…`
 }
 
+function isMarkdownTableSeparatorLine(line: string): boolean {
+  return (
+    /^\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(line) ||
+    /^\|\s*:?-+:?\s*\|$/.test(line)
+  )
+}
+
+function isMarkdownTableRow(line: string): boolean {
+  if (isMarkdownTableSeparatorLine(line)) return false
+  return /^\|.+\|$/.test(line) || (line.includes('|') && /^\S.*\|.*\S$/.test(line))
+}
+
+function cleanTableRowForPreview(line: string): string {
+  const cells = line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cleanPreviewLine(cell))
+    .filter(Boolean)
+  return cells.join(' · ')
+}
+
+function extractLeadLineFromSectionContent(content: string): string {
+  const rawLines = stripFencedCodeBlocks(content)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !/^[-*_]{3,}$/.test(l))
+
+  const nonSepLines: string[] = []
+  const tableHeaderIndices = new Set<number>()
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i]!
+    if (isMarkdownTableSeparatorLine(line)) {
+      if (nonSepLines.length > 0 && isMarkdownTableRow(nonSepLines[nonSepLines.length - 1]!)) {
+        tableHeaderIndices.add(nonSepLines.length - 1)
+      }
+      continue
+    }
+    nonSepLines.push(line)
+  }
+
+  if (nonSepLines.length === 0) return ''
+
+  const bulletLine = nonSepLines.find((l) => /^(?:[-*+]|\d+[.)])\s+/.test(l))
+  if (bulletLine) {
+    return cleanPreviewLine(bulletLine)
+  }
+
+  const proseLine = nonSepLines.find((l) => !isMarkdownTableRow(l) && !/^#{1,6}\s+/.test(l))
+  if (proseLine) {
+    return cleanPreviewLine(proseLine)
+  }
+
+  const tableDataRow = nonSepLines.find(
+    (l, idx) => isMarkdownTableRow(l) && !tableHeaderIndices.has(idx)
+  )
+  if (tableDataRow) {
+    return cleanTableRowForPreview(tableDataRow)
+  }
+
+  const fallback = nonSepLines[0]!
+  return isMarkdownTableRow(fallback) ? cleanTableRowForPreview(fallback) : cleanPreviewLine(fallback)
+}
+
 /**
  * Role-agnostic preview extractor: returns the leading bullet/sentence and up to 4
  * concise tags derived directly from the note's actual `##` headings.
@@ -555,18 +636,17 @@ export function extractStageNotePreview(markdown: string): StageNotePreview {
     }
   }
 
-  const leadSection = sections.find((s) => s.content.trim()) ?? sections[0]
   let leadBullet = ''
-  if (leadSection) {
-    const lines = stripFencedCodeBlocks(leadSection.content)
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l && !/^[-*_]{3,}$/.test(l) && !/^\|?[\s:-]+\|/.test(l))
-    const bulletFirst = lines.find((l) => /^(?:[-*+]|\d+[.)])\s+/.test(l)) ?? lines[0] ?? ''
-    leadBullet = cleanPreviewLine(bulletFirst)
-    if (leadBullet.length > 140) {
-      leadBullet = `${leadBullet.slice(0, 139).trimEnd()}…`
+  for (const sec of sections) {
+    if (!sec.content.trim()) continue
+    const candidate = extractLeadLineFromSectionContent(sec.content)
+    if (candidate) {
+      leadBullet = candidate
+      break
     }
+  }
+  if (leadBullet.length > 140) {
+    leadBullet = `${leadBullet.slice(0, 139).trimEnd()}…`
   }
 
   return { leadBullet, sectionTags }

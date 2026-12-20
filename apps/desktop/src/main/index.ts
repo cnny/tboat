@@ -185,7 +185,6 @@ import { WorktreeManager } from './worktrees/manager.js'
 import { localBranches, PersonalWorktrees } from './worktrees/personal.js'
 import { preparePeerReview } from './workspace/peer-review.js'
 import { generateCommitMessage } from './workspace/commit-message.js'
-import { detectStageNoteStaleness } from '../shared/stage-note-utils.js'
 import {
   autoMatchAndEnsureWorktree,
   clearProjectProfileCache,
@@ -915,6 +914,8 @@ if (!gotSingleInstanceLock) {
       }
     },
     workflowSuggestions,
+    getStageNote: (spaceKey, requirementId, stageId) =>
+      stageNoteStore.getNote(spaceKey, requirementId, stageId),
     userDataPath: USER_DATA_PATH,
     spaceManager,
     getMcpEnv: (session, inferredDomain) => resolveWorkSessionMcpEnv(session, inferredDomain),
@@ -2698,26 +2699,10 @@ if (!gotSingleInstanceLock) {
                   .catch(() => null)
               : null
           signal.throwIfAborted()
-          let stageNoteStale = false
-          if (stageNote?.markdown?.trim()) {
-            const candidateIds = Array.from(
-              new Set([
-                ...(input.activeSessionId ? [input.activeSessionId] : []),
-                ...(input.sessionIds ?? [])
-              ])
-            )
-            const loadedSessions = (
-              await Promise.all(candidateIds.map((sid) => agentEngine.getSession(sid).catch(() => null)))
-            ).filter((s): s is LocalSession => Boolean(s))
-            stageNoteStale = detectStageNoteStaleness({
-              noteUpdatedAt: stageNote.updatedAt,
-              sessions: loadedSessions
-            }).stale
-          }
           const diff =
             input.includeWorktreeDiff && input.worktreePath
               ? await worktreeManager.getWorktreeDiff(input.worktreePath, input.baseBranch, {
-                  statsOnly: Boolean(stageNote?.markdown?.trim()) && !stageNoteStale,
+                  statsOnly: false,
                   maxDiffChars: 8_000,
                   excludeNoise: true
                 })
@@ -3895,18 +3880,47 @@ if (!gotSingleInstanceLock) {
           }
           const spaceKey = spaceManager.getActiveSpaceKey()
           const existingNote = await stageNoteStore.getNote(spaceKey, requirementId, stageId).catch(() => null)
+          if (existingNote?.aiAutoUpdateLocked) {
+            return {
+              ok: false,
+              blocked: 'locked',
+              note: existingNote,
+              error: getMainLocale().startsWith('zh')
+                ? '阶段笔记已锁定（已暂停 AI 维护），请先解除锁定后再重新整理。'
+                : 'Stage note is locked (AI maintenance paused). Unlock it before re-organizing with AI.'
+            }
+          }
           const reqSessions = await agentEngine.listRequirementSessions(requirementId, spaceKey).catch(() => [])
           const nonBot = reqSessions.filter((s) => s.sessionRole !== 'requirement_bot')
           const stageMatched = nonBot.filter((s) => s.requirementStageId === stageId)
           const chosenSessions = stageMatched.length > 0 ? stageMatched : nonBot
           const sessionIds = chosenSessions.map((s) => s.id)
           const activeSessionId = chosenSessions[0]?.id ?? null
-          const wtPath = chosenSessions.find((s) => s.worktreePath)?.worktreePath ?? null
-          const worktreeDiff = wtPath
-            ? await worktreeManager
-                .getWorktreeDiff(wtPath, null, { statsOnly: true, maxDiffChars: 4_000, excludeNoise: true })
+          const uniqueWorktreePaths = Array.from(
+            new Set(
+              chosenSessions.flatMap((s) => [
+                ...(s.worktreePath ? [s.worktreePath] : []),
+                ...(s.additionalProjects
+                  ?.map((p) => p.worktreePath)
+                  .filter((p): p is string => Boolean(p)) ?? [])
+              ])
+            )
+          ).slice(0, 4)
+          const rawWorktreeDiffs = await Promise.all(
+            uniqueWorktreePaths.map((wtPath) =>
+              worktreeManager
+                .getWorktreeDiff(wtPath, null, { statsOnly: false, maxDiffChars: 4_000, excludeNoise: true })
                 .catch(() => null)
-            : null
+            )
+          )
+          const worktreeDiffs = rawWorktreeDiffs.filter((d): d is NonNullable<typeof d> => Boolean(d?.ok))
+          const worktreeDiff = worktreeDiffs[0] ?? null
+          const preservedUserSectionTitles = existingNote
+            ? existingNote.sections
+                .filter((sec) => existingNote.sectionOwners?.[sec.key] === 'user')
+                .map((sec) => sec.title)
+                .filter(Boolean)
+            : []
 
           const compacted = await agentEngine.compactStageNote({
             requirementId,
@@ -3918,6 +3932,8 @@ if (!gotSingleInstanceLock) {
             sessionIds,
             activeSessionId,
             worktreeDiff,
+            worktreeDiffs,
+            preservedUserSectionTitles,
             spaceKey
           })
           if (!compacted.ok || !compacted.markdown?.trim()) {
@@ -3935,13 +3951,14 @@ if (!gotSingleInstanceLock) {
             stageId,
             markdown: compacted.markdown,
             updatedBy: 'agent',
-            forceOverwriteUser: true,
+            preserveUserSections: true,
             requirementCode: input.requirementCode ?? existingNote?.requirementCode ?? null,
             stageName: input.stageName ?? existingNote?.stageName ?? null
           })
           if (!saved.ok) {
             return {
               ok: false,
+              blocked: saved.blocked,
               note: saved.note ?? existingNote,
               usedAgentType: compacted.usedAgentType ?? null,
               modelId: compacted.modelId ?? null,
@@ -3952,7 +3969,12 @@ if (!gotSingleInstanceLock) {
             ok: true,
             note: saved.note,
             usedAgentType: compacted.usedAgentType ?? null,
-            modelId: compacted.modelId ?? null
+            modelId: compacted.modelId ?? null,
+            ...(saved.preservedUserSections?.length
+              ? { preservedUserSections: saved.preservedUserSections }
+              : {}),
+            ...(saved.truncated !== undefined ? { truncated: saved.truncated } : {}),
+            ...(saved.maxChars !== undefined ? { maxChars: saved.maxChars } : {})
           }
         } catch (err) {
           return {

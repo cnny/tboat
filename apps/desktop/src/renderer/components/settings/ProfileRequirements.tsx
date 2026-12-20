@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight, ChevronDown, X } from 'lucide-react'
 import {
-  getUnfinishedDependencies, isStageAssignedToUser, orderStages,
+  isStageAssignedToUser, orderStages,
   type Requirement, type RequirementBoardStatus
 } from '@tboat/protocol'
 import { useI18n } from '../../i18n'
@@ -10,22 +10,19 @@ import { getReviewRequests } from '../ReviewRequests'
 import { StudioSectionHeader, StudioSegmented } from '../StudioControls'
 
 type OpenRequirement = (req: Requirement, stageId?: string) => void
-type StageGroup = 'ready' | 'waiting' | 'active' | 'blocked' | 'done'
+type StageGroup = 'ready' | 'active' | 'blocked' | 'done'
 type Filter = { kind: 'board'; value: RequirementBoardStatus } | { kind: 'stage'; value: StageGroup }
 
 const boardGroups: RequirementBoardStatus[] = ['done', 'in_progress', 'todo', 'blocked', 'canceled']
-const stageGroups: StageGroup[] = ['blocked', 'active', 'ready', 'waiting', 'done']
+const stageGroups: StageGroup[] = ['blocked', 'active', 'ready', 'done']
 const priority = { urgent: 0, high: 1, medium: 2, low: 3 }
 
 function progressFor(req: Requirement, userId: string) {
   const stages = orderStages(req.stages)
   const assigned = stages.flatMap(stage => {
     if (req.boardStatus === 'canceled' || stage.status === 'skipped' || !isStageAssignedToUser(stage, userId)) return []
-    const pending = stage.status === 'pending' ? getUnfinishedDependencies(stages, stage.id) : []
-    const group: StageGroup = stage.status === 'pending'
-      ? pending.length ? 'waiting' : 'ready'
-      : stage.status
-    return [{ stage, group, pending }]
+    const group: StageGroup = stage.status === 'pending' ? 'ready' : stage.status
+    return [{ stage, group }]
   })
   const review = getReviewRequests(req, userId)[0]
   const completed = stages.filter(stage => stage.status === 'done').length
@@ -114,7 +111,7 @@ function Progress({ requirements, userId, onOpen }: {
     offset += count * 100 / eligible
     return `var(--req-${value}) ${start}% ${offset}%`
   })
-  const stageLabel = (group: StageGroup) => group === 'ready' || group === 'waiting'
+  const stageLabel = (group: StageGroup) => group === 'ready'
     ? t(`settings.profile.${group}`) : t(`req.stageStatus.${group}`)
   const filterName = filter?.kind === 'stage'
     ? `${t('settings.profile.stages')} · ${stageLabel(filter.value)}`
@@ -171,8 +168,8 @@ function Progress({ requirements, userId, onOpen }: {
       <DetailList key={filterName} filter={filterName} onReset={clear} items={filtered.map(row => {
         const { req, assigned, review, completed, total } = row
         const matches = filter?.kind === 'stage' ? assigned.filter(item => item.group === filter.value) : assigned
-        const detail = matches.map(({ stage, group, pending }) => [
-          stage.name, stageLabel(group), stage.blockedReason || pending.map(s => s.name).join(' / ')
+        const detail = matches.map(({ stage, group }) => [
+          stage.name, stageLabel(group), stage.blockedReason
         ].filter(Boolean).join(' · ')).join('  /  ')
         const reviewLabel = review ? t('req.boardStatus.review') : ''
         return (

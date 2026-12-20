@@ -6270,3 +6270,281 @@ test('Engine subagent_updated & mirrorSubagentState: lineage protection and stal
 
   handle.complete()
 })
+
+test('Linked Git worktrees (sibling *.worktrees/), anti-forgery, cross-repo workspace="worktree" via project_id/workspace_path, and subagent model resolution', async (t) => {
+  const scratchRoot = await mkdtemp(path.join(os.tmpdir(), 'tboat-cross-repo-wt-'))
+  t.after(() => rm(scratchRoot, { recursive: true, force: true }))
+
+  const phpRepo = path.join(scratchRoot, 'php-backend')
+  const sieRepo = path.join(scratchRoot, 'safari-ios-extension')
+  const sieLinkedWt = path.join(scratchRoot, 'safari-ios-extension.worktrees', 'req-10-sie-aiat')
+  const sieLinkedSubdir = path.join(sieLinkedWt, 'packages', 'ext')
+  const forgedMainDir = path.join(scratchRoot, 'forged-main-gitdir')
+  const forgedWtDir = path.join(scratchRoot, 'forged-wt-gitdir')
+  const outsideDir = path.join(scratchRoot, 'unregistered-outside')
+
+  await initTempGitRepo(phpRepo)
+  await writeFile(path.join(phpRepo, 'php.txt'), 'php-main\n', 'utf8')
+  await execFileAsync('git', ['add', '-A'], { cwd: phpRepo })
+  await execFileAsync('git', ['commit', '-m', 'Add php marker'], { cwd: phpRepo })
+
+  await initTempGitRepo(sieRepo)
+  await writeFile(path.join(sieRepo, 'sie.txt'), 'sie-main\n', 'utf8')
+  await execFileAsync('git', ['add', '-A'], { cwd: sieRepo })
+  await execFileAsync('git', ['commit', '-m', 'Add sie marker'], { cwd: sieRepo })
+  await execFileAsync('git', ['checkout', '-b', 'release/6.9.60'], { cwd: sieRepo })
+  await writeFile(path.join(sieRepo, 'release-marker.txt'), 'from release/6.9.60\n', 'utf8')
+  await execFileAsync('git', ['add', '-A'], { cwd: sieRepo })
+  await execFileAsync('git', ['commit', '-m', 'Add release marker'], { cwd: sieRepo })
+  await execFileAsync('git', ['checkout', 'main'], { cwd: sieRepo })
+
+  // Create a sibling linked Git worktree outside `sieRepo/` (exact pattern from user report)
+  await mkdir(path.dirname(sieLinkedWt), { recursive: true })
+  await execFileAsync(
+    'git',
+    ['worktree', 'add', '-b', 'cann/6.9.60_at_silent_aiat', sieLinkedWt, 'main'],
+    { cwd: sieRepo }
+  )
+  await mkdir(sieLinkedSubdir, { recursive: true })
+
+  // Create forged directories with fake `.git` pointers trying to bypass workspace_path_forbidden
+  await mkdir(forgedMainDir, { recursive: true })
+  await writeFile(path.join(forgedMainDir, '.git'), `gitdir: ${path.join(sieRepo, '.git')}\n`, 'utf8')
+  await mkdir(forgedWtDir, { recursive: true })
+  await writeFile(
+    path.join(forgedWtDir, '.git'),
+    `gitdir: ${path.join(sieRepo, '.git', 'worktrees', 'req-10-sie-aiat')}\n`,
+    'utf8'
+  )
+  await mkdir(outsideDir, { recursive: true })
+
+  const codexAdapter = new ControllableMockAdapter('codex', [
+    { id: 'gpt-5-codex', displayName: 'GPT-5 Codex', isDefault: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+    { id: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: false, efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' }
+  ])
+  const agyAdapter = new ControllableMockAdapter('antigravity', [
+    { id: 'MODEL_PLACEHOLDER_M26', displayName: 'Gemini 4 Neon', isDefault: true, efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high' }
+  ])
+
+  const ctx = await setupEngineWithSubagentMcp({
+    maxConcurrentChildren: 8,
+    codexAdapter,
+    agyAdapter,
+    settingsOverride: {
+      defaultModelByAgent: {},
+      defaultEffortByAgent: {}
+    },
+    listProjects: () => [
+      {
+        id: 'proj-php',
+        spaceKey: 'personal',
+        name: 'php-backend',
+        folderPath: phpRepo,
+        archived: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {
+        id: 'proj-sie',
+        spaceKey: 'personal',
+        name: 'safari-ios-extension',
+        folderPath: sieRepo,
+        archived: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+    ]
+  })
+  t.after(() => ctx.cleanup())
+
+  const parent = await ctx.engine.createSession({
+    agentType: 'codex',
+    modelId: 'gpt-5.4',
+    reasoningEffort: 'xhigh',
+    projectId: 'proj-php',
+    workspacePath: phpRepo,
+    title: 'PHP Coordinator'
+  })
+  // Start a parent turn so mirrorSubagentState attaches mirrored cards to parent's active assistant message
+  const parentSend = await ctx.engine.sendMessage(parent.id, { text: 'Coordinate SIE + PHP' })
+  assert.equal(parentSend.ok, true)
+  await waitFor(() => codexAdapter.activeTurnBySession.has(parent.id), 2000, 'parent turn started')
+
+  const parentCfg = ctx.mcpServer.issueSessionConfig({
+    sessionId: parent.id,
+    rootSessionId: parent.id,
+    depth: 0,
+    maxDepth: 1,
+    ancestorIds: []
+  })!
+
+  // 1. workspace="existing" accepts a legitimate sibling Git linked worktree AND its nested subdirectory
+  const linkedWtSpawn = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'antigravity',
+    title: 'SIE Linked Worktree Worker',
+    role: 'implementer',
+    prompt: 'Edit SIE worktree',
+    workspace: 'existing',
+    workspace_path: sieLinkedWt
+  })
+  assert.equal(linkedWtSpawn.isError, false, `Expected linked worktree spawn to succeed, got: ${JSON.stringify(linkedWtSpawn.data)}`)
+  assert.equal(linkedWtSpawn.data.workspace, 'existing')
+  assert.equal(linkedWtSpawn.data.workspace_path, await realpath(sieLinkedWt))
+  assert.equal(linkedWtSpawn.data.worktree_branch, 'cann/6.9.60_at_silent_aiat')
+  assert.equal(linkedWtSpawn.data.project_id, 'proj-sie')
+  // Cross-engine spawn without `model` resolves target catalog default model & effort
+  assert.equal(linkedWtSpawn.data.model, 'MODEL_PLACEHOLDER_M26')
+  assert.equal(linkedWtSpawn.data.model_display_name, 'Gemini 4 Neon')
+  assert.equal(linkedWtSpawn.data.reasoning_effort, 'high')
+  const linkedChildId = String(linkedWtSpawn.data.subagent_id)
+  await waitFor(() => agyAdapter.activeTurnBySession.has(linkedChildId), 2000, 'linkedChild turn')
+  agyAdapter.activeTurnBySession.get(linkedChildId)!.complete()
+
+  // Verify mirrored NativeSubagent on parent carries resolved model & reasoningEffort
+  const parentSnap = await ctx.engine.getSession(parent.id)
+  const mirroredSie = parentSnap?.messages.at(-1)?.subagents?.find((s) => s.id === linkedChildId)
+  assert.equal(mirroredSie?.model, 'MODEL_PLACEHOLDER_M26')
+  assert.equal(mirroredSie?.reasoningEffort, 'high')
+
+  const linkedSubdirSpawn = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'codex',
+    title: 'SIE Subdir Worker',
+    prompt: 'Inspect nested subdir',
+    workspace: 'existing',
+    workspace_path: sieLinkedSubdir
+  })
+  assert.equal(linkedSubdirSpawn.isError, false)
+  assert.equal(linkedSubdirSpawn.data.workspace_path, await realpath(sieLinkedSubdir))
+  assert.equal(linkedSubdirSpawn.data.worktree_branch, 'cann/6.9.60_at_silent_aiat')
+  assert.equal(linkedSubdirSpawn.data.project_id, 'proj-sie')
+  // Same-engine spawn without `model` inherits caller's active model & effort
+  assert.equal(linkedSubdirSpawn.data.model, 'gpt-5.4')
+  assert.equal(linkedSubdirSpawn.data.reasoning_effort, 'xhigh')
+  const subdirChildId = String(linkedSubdirSpawn.data.subagent_id)
+  await waitFor(() => codexAdapter.activeTurnBySession.has(subdirChildId), 2000, 'subdirChild turn')
+  codexAdapter.activeTurnBySession.get(subdirChildId)!.complete()
+
+  // 2. Anti-forgery: fake `.git` files pointing to allowed repo `.git` or `.git/worktrees/*` MUST stay blocked
+  for (const [label, dir] of [
+    ['forged main .git', forgedMainDir],
+    ['forged worktree .git', forgedWtDir],
+    ['unregistered outside', outsideDir]
+  ] as const) {
+    const blocked = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+      engine: 'codex',
+      title: `Blocked ${label}`,
+      prompt: 'Must fail',
+      workspace: 'existing',
+      workspace_path: dir
+    })
+    assert.equal(blocked.isError, true, `${label} must be rejected`)
+    assert.equal(blocked.data.code, 'workspace_path_forbidden', `${label} must return workspace_path_forbidden`)
+  }
+
+  // 3. Cross-repo workspace="worktree" via project_id + base_branch creates isolated worktree in target repo
+  const crossProjWt = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'antigravity',
+    title: 'Cross-Repo SIE Isolated Worktree',
+    prompt: 'Implement SIE feature in isolated worktree',
+    workspace: 'worktree',
+    project_id: 'proj-sie',
+    base_branch: 'release/6.9.60'
+  })
+  assert.equal(crossProjWt.isError, false, `Expected cross-repo worktree spawn to succeed, got: ${JSON.stringify(crossProjWt.data)}`)
+  assert.equal(crossProjWt.data.workspace, 'worktree')
+  assert.equal(crossProjWt.data.project_id, 'proj-sie')
+  assert.equal(crossProjWt.data.worktree_source_path, await realpath(sieRepo))
+  const crossProjWtPath = String(crossProjWt.data.workspace_path)
+  assert.equal(
+    await readFile(path.join(crossProjWtPath, 'release-marker.txt'), 'utf8'),
+    'from release/6.9.60\n',
+    'Cross-repo worktree must branch from the target project base_branch'
+  )
+  const crossProjChildId = String(crossProjWt.data.subagent_id)
+  await waitFor(() => agyAdapter.activeTurnBySession.has(crossProjChildId), 2000, 'crossProjChild turn')
+  agyAdapter.activeTurnBySession.get(crossProjChildId)!.complete()
+
+  // 4. Cross-repo workspace="worktree" via workspace_path (and unique project name) works, while outside paths are blocked
+  const crossPathWt = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'codex',
+    title: 'Cross-Repo By Path',
+    prompt: 'Isolated worktree via workspace_path',
+    workspace: 'worktree',
+    workspace_path: sieRepo,
+    copy_changes: false
+  })
+  assert.equal(crossPathWt.isError, false)
+  assert.equal(crossPathWt.data.project_id, 'proj-sie')
+  assert.equal(crossPathWt.data.worktree_source_path, await realpath(sieRepo))
+  assert.equal(
+    await readFile(path.join(String(crossPathWt.data.workspace_path), 'sie.txt'), 'utf8'),
+    'sie-main\n'
+  )
+  const crossPathChildId = String(crossPathWt.data.subagent_id)
+  await waitFor(() => codexAdapter.activeTurnBySession.has(crossPathChildId), 2000, 'crossPathChild turn')
+  codexAdapter.activeTurnBySession.get(crossPathChildId)!.complete()
+
+  const crossNameWt = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'codex',
+    title: 'Cross-Repo By Project Name',
+    prompt: 'Isolated worktree via unique project name',
+    workspace: 'worktree',
+    project_id: 'safari-ios-extension',
+    copy_changes: false
+  })
+  assert.equal(crossNameWt.isError, false)
+  assert.equal(crossNameWt.data.project_id, 'proj-sie')
+  const crossNameChildId = String(crossNameWt.data.subagent_id)
+  await waitFor(() => codexAdapter.activeTurnBySession.has(crossNameChildId), 2000, 'crossNameChild turn')
+  codexAdapter.activeTurnBySession.get(crossNameChildId)!.complete()
+
+  // 5. Validation errors: unknown project_id, mismatched project_id + workspace_path, outside worktree workspace_path
+  const unknownProj = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'codex',
+    title: 'Unknown Project',
+    prompt: 'Should fail',
+    workspace: 'worktree',
+    project_id: 'proj-does-not-exist'
+  })
+  assert.equal(unknownProj.isError, true)
+  assert.equal(unknownProj.data.code, 'project_not_found')
+  assert.ok(Array.isArray(unknownProj.data.available_projects) && unknownProj.data.available_projects.length === 2)
+
+  const mismatchedProjPath = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'codex',
+    title: 'Mismatched Project And Path',
+    prompt: 'Should fail',
+    workspace: 'existing',
+    project_id: 'proj-sie',
+    workspace_path: phpRepo
+  })
+  assert.equal(mismatchedProjPath.isError, true)
+  assert.equal(mismatchedProjPath.data.code, 'workspace_path_forbidden')
+
+  const outsideWt = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'codex',
+    title: 'Outside Worktree Path',
+    prompt: 'Should fail',
+    workspace: 'worktree',
+    workspace_path: outsideDir
+  })
+  assert.equal(outsideWt.isError, true)
+  assert.equal(outsideWt.data.code, 'workspace_path_forbidden')
+
+  // 6. workspace="existing" with project_id only (no workspace_path) succeeds
+  const existingByProj = await callSubagentTool(parentCfg.mcpUrl, parentCfg.token, 'subagent_spawn', {
+    engine: 'codex',
+    title: 'Existing By Project ID',
+    prompt: 'Read SIE directly',
+    workspace: 'existing',
+    project_id: 'proj-sie'
+  })
+  assert.equal(existingByProj.isError, false)
+  assert.equal(existingByProj.data.project_id, 'proj-sie')
+  assert.equal(existingByProj.data.workspace_path, await realpath(sieRepo))
+  const existingByProjId = String(existingByProj.data.subagent_id)
+  await waitFor(() => codexAdapter.activeTurnBySession.has(existingByProjId), 2000, 'existingByProj turn')
+  codexAdapter.activeTurnBySession.get(existingByProjId)!.complete()
+
+  codexAdapter.activeTurnBySession.get(parent.id)?.complete()
+})

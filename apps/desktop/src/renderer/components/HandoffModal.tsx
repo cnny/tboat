@@ -21,7 +21,6 @@ import {
   findDefaultCompletionTargets,
   getCompletionTargetCandidates,
   getOpenStageRequests,
-  getUnfinishedDependencies,
   orderStages,
   type StageHandoff,
   type StageHandoffKind
@@ -132,7 +131,6 @@ export function HandoffModal({
     () => currentStage ? getOpenStageRequests(combinedHandoffs, currentStage.id) : [],
     [combinedHandoffs, currentStage]
   )
-  const waitingFor = currentStage ? getUnfinishedDependencies(orderedAllStages, currentStage.id) : []
 
   const draftKey =
     requirement && currentStage ? `${requirement.id}:${currentStage.id}:stage_complete` : null
@@ -455,7 +453,7 @@ export function HandoffModal({
   }
 
   const handleConfirm = async () => {
-    if (!requirement || !currentStage || !markdown.trim() || submitting || invalidRouting || waitingFor.length) return
+    if (!requirement || !currentStage || !markdown.trim() || submitting || invalidRouting) return
     stopGeneration()
     setSubmitting(true)
     try {
@@ -680,13 +678,11 @@ export function HandoffModal({
             )}
             <div role="status" className="flex items-center gap-1.5 text-micro text-[var(--ink-muted)]">
               <Info strokeWidth={1.5} className="size-3 shrink-0" />
-              {waitingFor.length > 0
-                ? <span>{chinese ? '等待前置阶段完成' : 'Waiting for'} · {waitingFor.map((s) => s.name).join(' / ')}</span>
-                : invalidRouting
-                  ? <span>{chinese ? '请重新选择有效的协作事项和交接对象。' : 'Choose valid requests and recipients before continuing.'}</span>
-                  : primaryTargetStage
-                    ? <span>{t('req.handoff.noAutoActivateHint')} {t('req.handoff.groupChatCardHint')}</span>
-                    : <span>{chinese ? '仅记录本次交付，不通知其他阶段。' : 'Save the delivery without notifying other stages.'}</span>}
+              {invalidRouting
+                ? <span>{chinese ? '请重新选择有效的协作事项和交接对象。' : 'Choose valid requests and recipients before continuing.'}</span>
+                : primaryTargetStage
+                  ? <span>{t('req.handoff.noAutoActivateHint')} {t('req.handoff.groupChatCardHint')}</span>
+                  : <span>{chinese ? '仅记录本次交付，不通知其他阶段。' : 'Save the delivery without notifying other stages.'}</span>}
             </div>
           </div>
 
@@ -983,7 +979,7 @@ export function HandoffModal({
           </button>
           <button
             type="button"
-            disabled={!markdown.trim() || submitting || invalidRouting || waitingFor.length > 0}
+            disabled={!markdown.trim() || submitting || invalidRouting}
             onClick={() => void handleConfirm()}
             className="studio-press studio-primary inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-body-sm font-medium disabled:opacity-45"
           >

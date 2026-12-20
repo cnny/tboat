@@ -4713,4 +4713,94 @@ describe('Requirement-Driven Collaboration: Dual-Perspective State, Emergent Par
     assert.ok(!enInitAfter.content.includes('需求沟通已自动创建'), `English req with stray Han must stay English, got: ${enInitAfter.content}`);
     assert.equal((enInitAfter.metadata as Record<string, unknown>).locale, 'en');
   });
+
+  it('downstream stages with dependsOnPositions can start, complete, dispatch, and apply changes without waiting for upstream stages', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/teams/${teamId}/requirements`,
+      headers: { authorization: `Bearer ${ownerToken}`, 'accept-language': 'zh-CN' },
+      payload: {
+        title: '验证上游依赖不阻塞下游阶段随时启动',
+        sprintId: activeSprintId,
+        stages: [
+          { name: '方案设计', position: 0, assigneeUserId: ownerUserId },
+          { name: '后端开发', position: 1, dependsOnPositions: [0], assigneeUserId: backendUserId },
+          { name: '前端开发', position: 2, dependsOnPositions: [0], assigneeUserId: frontendUserId },
+          { name: '联调测试', position: 3, dependsOnPositions: [1, 2], assigneeUserId: offlineQaUserId },
+        ],
+      },
+    });
+    assert.equal(createRes.statusCode, 201, createRes.body);
+    const createdReq = RequirementSchema.parse(createRes.json().requirement);
+    const [designStage, backendStage, frontendStage, qaStage] = createdReq.stages;
+    assert.deepEqual(backendStage.dependsOnStageIds, [designStage.id]);
+    assert.deepEqual(qaStage.dependsOnStageIds, [backendStage.id, frontendStage.id]);
+
+    // 1. Downstream stage (`后端开发`) MUST start even while `方案设计` is still `pending`
+    const startBeRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/requirements/${createdReq.id}/stages/${backendStage.id}/start`,
+      headers: { authorization: `Bearer ${backendToken}`, 'accept-language': 'zh-CN' },
+    });
+    assert.equal(startBeRes.statusCode, 200, startBeRes.body);
+    assert.equal(startBeRes.json().stage.status, 'active');
+
+    // 2. Final downstream stage (`联调测试`) MUST start even while `方案设计`, `后端开发`, `前端开发` are unfinished
+    const startQaRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/requirements/${createdReq.id}/stages/${qaStage.id}/start`,
+      headers: { authorization: `Bearer ${offlineQaToken}`, 'accept-language': 'zh-CN' },
+    });
+    assert.equal(startQaRes.statusCode, 200, startQaRes.body);
+    assert.equal(startQaRes.json().stage.status, 'active');
+
+    // 3. Downstream stage (`后端开发`) MUST be able to complete & handoff to `联调测试` while `方案设计` and `前端开发` are still pending
+    const handoffBeRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/requirements/${createdReq.id}/stages/${backendStage.id}/handoff`,
+      headers: { authorization: `Bearer ${backendToken}`, 'accept-language': 'zh-CN' },
+      payload: {
+        markdownContent: '后端已先行完成核心接口，供测试提前介入验证。',
+      },
+    });
+    assert.equal(handoffBeRes.statusCode, 201, handoffBeRes.body);
+    const handoffPayload = handoffBeRes.json();
+    assert.equal(handoffPayload.handoff.toStageId, qaStage.id);
+    const qaNotif = handoffPayload.notifications.find(
+      (n: { recipientUserId: string }) => n.recipientUserId === offlineQaUserId,
+    );
+    assert.ok(qaNotif, 'Expected handoff notification for QA');
+    assert.ok(
+      !qaNotif.title.includes('仍需等待') && !qaNotif.title.includes('is waiting for'),
+      `Handoff notification should not tell QA it is waiting, got: ${qaNotif.title}`,
+    );
+
+    // 4. Dispatching a task to pending `前端开发` and applying that notification MUST succeed while `方案设计` is still pending
+    const dispatchRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/requirements/${createdReq.id}/stages/${qaStage.id}/dispatch`,
+      headers: { authorization: `Bearer ${offlineQaToken}`, 'accept-language': 'zh-CN' },
+      payload: {
+        kind: 'task_dispatch',
+        items: [{ toStageId: frontendStage.id, markdownContent: '请前端提前联调列表页状态' }],
+      },
+    });
+    assert.equal(dispatchRes.statusCode, 201, dispatchRes.body);
+    const feDispatchNotif = dispatchRes.json().notifications.find(
+      (n: { recipientUserId: string }) => n.recipientUserId === frontendUserId,
+    );
+    assert.ok(feDispatchNotif, 'Expected dispatch notification for Frontend');
+
+    const applyFeRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/notifications/${feDispatchNotif.id}/action`,
+      headers: { authorization: `Bearer ${frontendToken}`, 'accept-language': 'zh-CN' },
+      payload: { action: 'apply' },
+    });
+    assert.equal(applyFeRes.statusCode, 200, applyFeRes.body);
+    assert.equal(
+      applyFeRes.json().requirement.stages.find((s: { id: string }) => s.id === frontendStage.id)?.status,
+      'active',
+    );
+  });
 });

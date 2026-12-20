@@ -392,6 +392,7 @@ export interface NativeSubagent {
   title?: string | null
   description?: string | null
   model?: string
+  reasoningEffort?: ReasoningEffort | null
   cwd?: string | null
   workspacePath?: string | null
   worktreeBranch?: string | null
@@ -1360,6 +1361,10 @@ export interface CompactStageNoteInput {
 export interface CompactStageNoteResult {
   ok: boolean
   note: StageNoteSnapshot | null
+  blocked?: 'locked' | 'revision_conflict' | 'user_edited' | null
+  preservedUserSections?: string[]
+  truncated?: boolean
+  maxChars?: number
   usedAgentType?: AgentKind | null
   modelId?: string | null
   error?: string | null

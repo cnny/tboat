@@ -35,6 +35,7 @@ import type {
   SendMessageInput,
   TboatMcpEnv
 } from '../../shared/types.js'
+import { isVisionImageAttachment, resolveVisionImageMime } from '../../shared/attachments.js'
 import {
   formatComputerToolTitle,
   isComputerServerName,
@@ -1729,26 +1730,30 @@ export async function buildAcpPromptBlocks(options: {
 
   // 4. Attachments -> native image blocks & resource_links (fallback to text note if needed)
   for (const att of attachments ?? []) {
-    if (att.kind === 'image') {
+    const rawPath = att.path?.trim()
+    if (!rawPath) continue
+    const absPath = resolveMentionAbsPath(rawPath, cwd)
+    if (isVisionImageAttachment(att)) {
+      const mimeType = resolveVisionImageMime(att)
       try {
-        const buf = await readFile(att.path)
+        const buf = await readFile(absPath)
         if (buf.length <= 4 * 1024 * 1024) {
           extraBlocks.push({
             type: 'image',
             data: buf.toString('base64'),
-            mimeType: att.mimeType || 'image/png'
+            mimeType
           })
           continue
         }
       } catch {
         // Fallback to resource link or path note
       }
-      if (!pushResourceLink(resolveMentionAbsPath(att.path, cwd), att.name, att.mimeType)) {
-        fileNotes.push(`- [${tMain('adapter.prompt.imageTag')}] ${att.name}: ${att.path}`)
+      if (!pushResourceLink(absPath, att.name, mimeType)) {
+        fileNotes.push(`- [${tMain('adapter.prompt.imageTag')}] ${att.name}: ${absPath}`)
       }
     } else {
-      if (!pushResourceLink(resolveMentionAbsPath(att.path, cwd), att.name, att.mimeType)) {
-        fileNotes.push(`- ${att.name}: ${att.path}`)
+      if (!pushResourceLink(absPath, att.name, att.mimeType)) {
+        fileNotes.push(`- ${att.name}: ${absPath}`)
       }
     }
   }
@@ -3833,6 +3838,14 @@ export class AcpAgentAdapter implements AgentAdapter {
 
     rt.lastUsedAt = Date.now()
     let child = this.resolveSubagent(rt, id)
+    const rawModel = typeof opts.model === 'string' ? opts.model.trim() : ''
+    const explicitModel =
+      rawModel && rawModel.toLowerCase() !== 'inherit' ? rawModel : undefined
+    const effectiveModel =
+      explicitModel ??
+      (!child?.model
+        ? (rt.appliedModelId ?? this.cachedCatalog?.defaultModelId ?? undefined)
+        : undefined)
     if (!child) {
       child = {
         id,
@@ -3841,7 +3854,7 @@ export class AcpAgentAdapter implements AgentAdapter {
         title: opts.title ?? null,
         description: opts.description ?? null,
         role: opts.role ?? null,
-        model: opts.model,
+        model: effectiveModel,
         cwd: opts.cwd ?? null,
         status: opts.status ?? 'running',
         synthetic: opts.synthetic,
@@ -3861,7 +3874,11 @@ export class AcpAgentAdapter implements AgentAdapter {
       child.emittedSessionMessages.clear()
     }
 
-    return this.updateRegisteredSubagent(rt, child, opts, turn.callbacks.onEvent)
+    const nextOpts =
+      effectiveModel !== undefined
+        ? { ...opts, model: effectiveModel }
+        : { ...opts, model: undefined }
+    return this.updateRegisteredSubagent(rt, child, nextOpts, turn.callbacks.onEvent)
   }
 
   private extractAcpUpdateText(update: Record<string, unknown>): string {
@@ -4253,10 +4270,14 @@ export class AcpAgentAdapter implements AgentAdapter {
             ? (typeof snapshot?.message === 'string' ? snapshot.message : undefined)
             : undefined
       const cwd = 'cwd' in update ? (typeof update.cwd === 'string' ? update.cwd : null) : undefined
+      const rawUpdateModel =
+        readFirstString(update, ['model']) ??
+        readFirstString(snapshot as Record<string, unknown> | null, ['model'])
       const patch = {
         ...(childTarget ? { parentSubagentId: childTarget.id } : {}),
         ...('title' in update ? { title: typeof update.title === 'string' ? update.title : null } : {}),
         ...('description' in update ? { description: typeof update.description === 'string' ? update.description : null } : {}),
+        ...(rawUpdateModel && rawUpdateModel.toLowerCase() !== 'inherit' ? { model: rawUpdateModel } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
         ...('state' in update ? { status: status || 'unknown' } : {}),
         ...(error !== undefined ? { error } : {})

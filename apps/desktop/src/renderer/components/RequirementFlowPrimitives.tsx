@@ -29,7 +29,6 @@ import {
   getPendingActionableForStage,
   getReworkTargetCandidates,
   getSelfContinuation,
-  getUnfinishedDependencies,
   orderStages,
   type DerivedRequirementStatus,
   type MyRequirementPerspective,
@@ -862,10 +861,6 @@ export function StageActionBar({
   const menuBtnRef = useRef<HTMLButtonElement | null>(null)
 
   const actions = deriveStageActions(stage, currentUserId, allStages)
-  const waitingFor = getUnfinishedDependencies(allStages, stage.id)
-  const waitingLabel = waitingFor.length
-    ? t('req.workbench.waitingFor', { name: waitingFor.map((s) => s.name).join(', ') })
-    : ''
   const { candidates: completionCandidates, replyBackStageId } = getCompletionTargetCandidates(
     allStages,
     stage.id,
@@ -1082,7 +1077,6 @@ export function StageActionBar({
 
   const hasCollaborateMenu =
     collabGroup.length > 0 || lifecycleGroup.length > 0 || reqGroup.length > 0
-  const showWaiting = waitingLabel && (stage.status === 'pending' || stage.status === 'active' || stage.status === 'blocked')
   const statusLabel = t(`req.stageStatus.${stage.status}`)
   const tone = REQ_TONE_STYLES[getStageStatusTone(stage.status)]
 
@@ -1099,10 +1093,6 @@ export function StageActionBar({
           <RotateCcw strokeWidth={1.75} className="size-3" />
           <span>{t('req.workbench.reopenRequirement')}</span>
         </button>
-      ) : showWaiting ? (
-        <span className="max-w-44 truncate text-caption text-[var(--ink-secondary)]" title={waitingLabel}>
-          {waitingLabel}
-        </span>
       ) : actions.can.unblock && onUnblock ? (
         <button
           type="button"
@@ -1184,7 +1174,7 @@ export function StageActionBar({
               ref={menuBtnRef}
               type="button"
               disabled={anyBusy || !hasCollaborateMenu}
-              title={showWaiting ? waitingLabel : statusLabel}
+              title={statusLabel}
               aria-label={`${stage.name} · ${statusLabel}`}
               aria-expanded={menuOpen}
               onClick={() => menuOpen ? closeMenu() : setMenuOpen(true)}
@@ -1281,11 +1271,6 @@ export function StageActionBar({
               </div>
             ) : (
               <div>
-                {showWaiting && (
-                  <div className="break-words px-2.5 py-1.5 text-micro text-[var(--ink-muted)]">
-                    {waitingLabel}
-                  </div>
-                )}
                 {collabGroup.map((item) => (
                   <button
                     key={item.key}

@@ -191,21 +191,20 @@ export function deriveStageActions(
     id?: string;
   },
   userId: string | null | undefined,
-  stages?: ReadonlyArray<TargetStage>,
+  _stages?: ReadonlyArray<TargetStage>,
 ): StageActionSet {
-  const waiting = Boolean(stages && stage.id && getUnfinishedDependencies(stages, stage.id).length);
   const status = stage.status ?? 'pending';
   const canCollaborate =
     status === 'active' || status === 'blocked' || status === 'done';
   const can: Record<StageUiAction, boolean> = {
-    start: !waiting && status === 'pending',
-    complete: !waiting && (status === 'active' || status === 'blocked'),
+    start: status === 'pending',
+    complete: status === 'active' || status === 'blocked',
     block: status === 'active' || status === 'pending',
-    unblock: !waiting && status === 'blocked',
+    unblock: status === 'blocked',
     dispatch: canCollaborate,
     rework: canCollaborate,
     push_change: canCollaborate,
-    reopen: !waiting && status === 'done',
+    reopen: status === 'done',
     skip: status === 'pending' || status === 'active' || status === 'blocked',
     restore: status === 'skipped',
   };
@@ -252,7 +251,11 @@ type TargetStage = OrderableStage & {
   dependsOnStageIds?: readonly string[];
 };
 
-/** Only explicitly configured dependencies are gates. Stage order by itself never is. */
+/**
+ * Upstream stages explicitly linked via `dependsOnStageIds` that are not yet
+ * done/skipped. Informational & routing hint only — never blocks starting,
+ * completing, unblocking, or reopening a stage.
+ */
 export function getUnfinishedDependencies<T extends TargetStage>(
   stages: readonly T[], stageId: string,
 ): T[] {
@@ -423,13 +426,13 @@ export function getSelfContinuation<T extends TargetStage & StageWithAssignees>(
   const { stages, latestHandoffs } = requirement;
   const own = (s: T) => getStageAssigneeIds(s).length === 1 && isStageAssignedToUser(s, userId);
   const from = stages.find(s => s.id === stageId);
-  if (!from || from.status !== 'active' || !own(from) || getUnfinishedDependencies(stages, stageId).length)
+  if (!from || from.status !== 'active' || !own(from))
     return null;
   const targets = findDefaultCompletionTargets(stages, stageId, latestHandoffs, []);
   if (targets.length !== 1) return null;
   const [next] = targets;
   if (next.status !== 'pending' || !own(next) ||
-      getUnfinishedDependencies(stages, next.id).some(stage => stage.id !== stageId)) return null;
+      getUnfinishedDependencies(stages, next.id).some(stage => stage.id !== stageId && !own(stage))) return null;
   for (const id of [stageId, next.id]) {
     if (getOpenStageRequests(latestHandoffs, id).length ||
         latestHandoffs.some(h => h.dispatchStatus === 'awaiting_review' &&

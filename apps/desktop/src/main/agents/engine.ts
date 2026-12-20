@@ -307,6 +307,12 @@ export interface LocalAgentEngineOptions {
   withComputerReadOnlyFreeze?: <T>(fn: () => Promise<T>, sessionId?: string) => Promise<T>
   /** Optional provider for local tboat-workbench MCP server config */
   getWorkbenchMcpConfig?: () => WorkbenchMcpConfig | null
+  /** Optional reader for local stage working-memory notes */
+  getStageNote?: (
+    spaceKey: string,
+    requirementId: string,
+    stageId: string
+  ) => Promise<StageNoteSnapshot | null>
   workflowSuggestions?: WorkflowSuggestionStore
   /** Optional ref-counted read-only freeze guard for workbench MCP mutations during forked triage */
   withWorkbenchReadOnlyFreeze?: <T>(requirementId: string, fn: () => Promise<T>) => Promise<T>
@@ -379,6 +385,8 @@ export interface CompactStageNoteInput {
   sessionIds?: string[]
   activeSessionId?: string | null
   worktreeDiff?: WorktreeDiffResult | null
+  worktreeDiffs?: WorktreeDiffResult[]
+  preservedUserSectionTitles?: string[]
   preferredAgentType?: AgentKind
   spaceKey?: string
   timeoutMs?: number
@@ -651,7 +659,7 @@ export function buildStaticSessionStartRequirementBoardGuidance(canDelegate = fa
     '- Read & analytics: `list_requirements` (filter by `boardStatus`, `sprintId`, `priority`, `assigneeUserId`, `ownerUserId`, `mine`, `search`; returns exact team/filtered counts + compact summaries), `list_sprints`, `list_requirement_templates`, `list_team_members`, `get_requirement_context` (single or batch up to 20 requirements via `requirementIds`/`requirementCodes`: PRD/stages/handoffs), `search_requirement_group`.',
     '- Write & workflow: `create_requirement`, `update_requirement` (metadata/PRD/stages/archive/cancel/reopen), `transition_requirement_stage` (`start`/`block`/`unblock`/`reopen`/`skip`/`restore`), `submit_stage_handoff`, `dispatch_stage_tasks`, `post_requirement_note`, `create_sprint`.',
     'To move a requirement, use `list_sprints` to identify a unique non-archived active or planned sprint (team-wide or matching the requirement’s departmentId). Clarify ambiguous targets. Call `update_requirement` with only requirementId or requirementCode and sprintId (null for backlog). Check the returned requirement.sprintId before reporting success.',
-    'For stage completion use `submit_stage_handoff`. Check waitingForStageIds, link addressed openRequests via replyToHandoffIds, and choose targetMode "none" when the user requests no downstream notification. Rework requires review by the requester.',
+    'For stage completion use `submit_stage_handoff`. Link addressed openRequests via replyToHandoffIds, and choose targetMode "none" when the user requests no downstream notification. Any stage can start or complete at any time without waiting for upstream stages. Rework requires review by the requester.',
     'Whenever asked about team requirements, sprint status, workload counts, or board updates, ALWAYS call these `tboat-board` MCP tools directly.',
     'Anti-duplication: when `tboat-workbench` is mounted for the active requirement, prefer `workbench_get_requirement_overview` and NEVER call both `tboat_board.get_requirement_context` and `workbench_get_requirement_overview` in the same turn; do not re-read already-fetched requirement context on pure follow-up Q&A turns unless status/PRD changed or a different requirement is queried.',
     ...(canDelegate ? [
@@ -1363,6 +1371,327 @@ export function labelManagedBundleSkill(
   return item
 }
 
+const STAGE_NOTE_MILESTONE_PROMPT_RE =
+  /(?:阶段笔记|stage\s*note|总结|沉淀|交接|\bhandoff\b|确认方案|拍板|提交|合入|推送|发版|收尾|\bcommit\b|\bmerge\b|\bpush\b|\bpr\b|\bwrap[\s-]*up\b|\bverified\b|定位到|根因)/i
+
+const STAGE_NOTE_OWN_TOOL_RE = /(?:workbench_read_stage_note|workbench_upsert_stage_note)/i
+const STAGE_NOTE_COMMAND_TOOL_RE =
+  /(?:^|[._:/-])(?:bash|shell|sh|zsh|exec|command|commandExecution|command_execution|run_command|terminal|cmd)(?:$|[._:/-])/i
+const STAGE_NOTE_NOISY_READ_TOOL_RE =
+  /(?:^|[._:/-])(?:read|read_file|view_file|view_file_outline|view_code_item|list_dir|ls|glob|find_by_name|search|grep|grep_search|ripgrep|rg)(?:$|[._:/-])/i
+
+export interface ShouldInjectStageNoteTurnCheckParams {
+  isFirstTurn: boolean
+  userPromptText: string
+  stageNote: StageNoteSnapshot | null
+  messages: ReadonlyArray<
+    Pick<LocalMessage, 'role' | 'createdAt' | 'text' | 'blocks'> & { status?: string }
+  >
+}
+
+/**
+ * Pure cadence gate for `STAGE_NOTE_TURN_CHECK`:
+ * - Never nags when the stage note is locked.
+ * - On Turn 1 (where static Turn-1 stage-note guidance is already injected), skips unless the user
+ *   explicitly asks to update/record the stage note or signals a milestone.
+ * - Always injects on explicit milestone / confirmation / wrap-up / stage-note prompts.
+ * - Otherwise requires substantive post-note activity (`>= 1` file_change or `>= 2` substantive
+ *   assistant turns when no note exists yet; `>= 1` file_change or `>= 3` substantive assistant
+ *   turns since `stageNote.updatedAt` once a note exists) to stop per-turn rewrite churn.
+ */
+export function shouldInjectStageNoteTurnCheck(
+  params: ShouldInjectStageNoteTurnCheckParams
+): boolean {
+  if (params.stageNote?.aiAutoUpdateLocked === true) return false
+
+  const explicitMilestone = STAGE_NOTE_MILESTONE_PROMPT_RE.test(params.userPromptText ?? '')
+  if (params.isFirstTurn) return explicitMilestone
+  if (explicitMilestone) return true
+
+  const hasExistingNote = Boolean(
+    params.stageNote?.markdown?.trim() && params.stageNote?.updatedAt?.trim()
+  )
+  const noteUpdatedAt = hasExistingNote ? params.stageNote!.updatedAt.trim() : null
+  const noteUpdatedMs = noteUpdatedAt ? Date.parse(noteUpdatedAt) : Number.NaN
+
+  const isAfterNote = (createdAt: string): boolean => {
+    if (!noteUpdatedAt) return true
+    const msgMs = Date.parse(createdAt)
+    if (Number.isFinite(noteUpdatedMs) && Number.isFinite(msgMs)) {
+      return msgMs > noteUpdatedMs
+    }
+    return createdAt > noteUpdatedAt
+  }
+
+  let fileChangeCount = 0
+  let substantiveAssistantTurns = 0
+
+  for (const msg of params.messages) {
+    if (msg.role !== 'assistant') continue
+    if (msg.status === 'streaming' || msg.status === 'error') continue
+    if (!isAfterNote(msg.createdAt)) continue
+
+    let msgFileChanges = 0
+    let msgNonNoteTools = 0
+    const textParts: string[] = []
+    if (msg.text?.trim()) textParts.push(msg.text.trim())
+
+    for (const blk of msg.blocks ?? []) {
+      if (blk.type === 'file_change') {
+        msgFileChanges += 1
+      } else if (blk.type === 'tool_call') {
+        if (blk.status !== 'failed' && !STAGE_NOTE_OWN_TOOL_RE.test(`${blk.name} ${blk.title}`)) {
+          if (
+            blk.status === 'completed' &&
+            (blk.kind === 'edit' || blk.name === 'fileChange' || blk.name === 'file_change')
+          ) {
+            msgFileChanges += 1
+          } else {
+            msgNonNoteTools += 1
+          }
+        }
+      } else if (blk.type === 'text' && blk.text?.trim()) {
+        textParts.push(blk.text.trim())
+      }
+    }
+
+    fileChangeCount += msgFileChanges
+    const textLen = textParts.join('\n').length
+    if (msgFileChanges > 0 || msgNonNoteTools > 0 || textLen >= 160) {
+      substantiveAssistantTurns += 1
+    }
+  }
+
+  if (!hasExistingNote) {
+    return fileChangeCount >= 1 || substantiveAssistantTurns >= 2
+  }
+  return fileChangeCount >= 1 || substantiveAssistantTurns >= 3
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/**
+ * Formats an existing local stage note into a bounded Turn-1 / post-compact working-memory block.
+ */
+export function buildLocalStageNoteContextBlock(
+  note: StageNoteSnapshot | null | undefined,
+  maxChars = STAGE_NOTE_AGENT_MAX_TOTAL_CHARS
+): string | null {
+  const trimmed = note?.markdown?.trim() ?? ''
+  if (!note || !trimmed) return null
+
+  const safeLimit = Math.max(500, maxChars)
+  const boundedBody =
+    trimmed.length > safeLimit
+      ? `${trimmed.slice(0, safeLimit - 2).trimEnd()}\n…`
+      : trimmed
+  const userSections = note.sections
+    .filter((sec) => note.sectionOwners?.[sec.key] === 'user')
+    .map((sec) => sec.title.trim())
+    .filter(Boolean)
+    .join(', ')
+
+  const attrs = [
+    `requirement="${escapeXmlAttr(note.requirementCode?.trim() || note.requirementId)}"`,
+    `stage="${escapeXmlAttr(note.stageName?.trim() || note.stageId)}"`,
+    `revision="v${note.revision}"`,
+    `locked="${note.aiAutoUpdateLocked ? 'true' : 'false'}"`,
+    `user_sections="${escapeXmlAttr(userSections)}"`
+  ].join(' ')
+
+  return [
+    `<local_stage_note ${attrs}>`,
+    'Existing local working memory for this stage. Reuse its file paths, contracts, and commands directly instead of re-exploring; verify live code if anything looks stale.',
+    '',
+    boundedBody,
+    '</local_stage_note>'
+  ].join('\n')
+}
+
+export function hasDuplicateStageNoteContext(
+  note: StageNoteSnapshot | null | undefined,
+  existingContexts: ReadonlyArray<string | undefined | null>
+): boolean {
+  const trimmed = note?.markdown?.trim() ?? ''
+  if (!trimmed) return true
+  const prefixProbe = trimmed.length > 200 ? trimmed.slice(0, 200) : trimmed
+  for (const ctx of existingContexts) {
+    if (!ctx?.trim()) continue
+    if (ctx.includes('<local_stage_note')) return true
+    if (ctx.includes(trimmed) || ctx.includes(prefixProbe)) return true
+  }
+  return false
+}
+
+function extractCommandSummaryFromToolInput(rawInput?: string): string {
+  const trimmed = rawInput?.trim() ?? ''
+  if (!trimmed) return ''
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>
+      for (const key of ['CommandLine', 'command_line', 'command', 'cmd']) {
+        if (typeof parsed[key] === 'string' && parsed[key].trim()) {
+          return parsed[key].trim().replace(/\s+/g, ' ').slice(0, 260)
+        }
+      }
+    } catch {
+      // fall back to raw input
+    }
+  }
+  return trimmed.replace(/\s+/g, ' ').slice(0, 260)
+}
+
+function trimArtifactOutput(rawOutput?: string, maxChars = 280): string {
+  const trimmed = rawOutput?.trim() ?? ''
+  if (!trimmed) return ''
+  if (trimmed.length <= maxChars) return trimmed.replace(/\s+/g, ' ')
+  const headLen = Math.floor(maxChars * 0.45)
+  const tailLen = maxChars - headLen - 5
+  return `${trimmed.slice(0, headLen).replace(/\s+/g, ' ')} ... ${trimmed.slice(-tailLen).replace(/\s+/g, ' ')}`
+}
+
+export function formatStageSessionTurnsForCompaction(
+  sessions: ReadonlyArray<Pick<LocalSession, 'title' | 'messages'>>,
+  options?: { maxMessagesPerTab?: number; maxCharsPerMessage?: number; maxTotalChars?: number }
+): string {
+  const maxMessagesPerTab = options?.maxMessagesPerTab ?? 12
+  const maxCharsPerMessage = options?.maxCharsPerMessage ?? 1_200
+  const maxTotalChars = options?.maxTotalChars ?? 10_000
+
+  const sections = sessions
+    .map((s, idx) => {
+      const recent = s.messages
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .slice(-maxMessagesPerTab)
+        .map((m) => {
+          const body = extractMessageText(m).trim()
+          const artifacts: string[] = []
+          const seenFiles = new Set<string>()
+
+          for (const blk of m.blocks ?? []) {
+            if (blk.type === 'file_change' && blk.path?.trim()) {
+              const fileKey = `${blk.kind}:${blk.path.trim()}`
+              if (seenFiles.has(fileKey)) continue
+              seenFiles.add(fileKey)
+              const delta =
+                typeof blk.additions === 'number' || typeof blk.deletions === 'number'
+                  ? ` (+${blk.additions ?? 0}/-${blk.deletions ?? 0})`
+                  : ''
+              artifacts.push(`- file_change(${blk.kind}): \`${blk.path.trim()}\`${delta}`)
+            } else if (blk.type === 'tool_call') {
+              const nameTitle = `${blk.name || ''} ${blk.title || ''}`.trim()
+              if (STAGE_NOTE_OWN_TOOL_RE.test(nameTitle)) continue
+              const isCmd =
+                blk.kind === 'execute' ||
+                blk.kind === 'commandExecution' ||
+                blk.name === 'commandExecution' ||
+                blk.name === 'command_execution' ||
+                typeof blk.exitCode === 'number' ||
+                STAGE_NOTE_COMMAND_TOOL_RE.test(blk.name || '') ||
+                STAGE_NOTE_COMMAND_TOOL_RE.test(blk.title || '')
+              const isNoisyReadOrSearch =
+                blk.kind === 'read' ||
+                blk.kind === 'search' ||
+                STAGE_NOTE_NOISY_READ_TOOL_RE.test(blk.name || '')
+              if (isCmd) {
+                const cmd = extractCommandSummaryFromToolInput(blk.input) || blk.title || blk.name
+                const exitLabel =
+                  typeof blk.exitCode === 'number' ? `exit=${blk.exitCode}` : blk.status
+                const out = trimArtifactOutput(blk.output, 280)
+                artifacts.push(
+                  `- command [${exitLabel}]: \`${cmd}\`${out ? ` -> ${out}` : ''}`
+                )
+              } else if (
+                blk.status === 'failed' ||
+                (!isNoisyReadOrSearch && blk.output?.trim())
+              ) {
+                const toolLabel = blk.name || blk.title || 'tool'
+                const out = trimArtifactOutput(blk.output, 220)
+                if (out) {
+                  artifacts.push(`- tool(${toolLabel}, ${blk.status}): ${out}`)
+                }
+              }
+            }
+          }
+
+          if (!body && artifacts.length === 0) return ''
+          const lines: string[] = []
+          if (body) lines.push(`[${m.role}] ${body.slice(0, maxCharsPerMessage)}`)
+          else lines.push(`[${m.role}]`)
+          if (artifacts.length > 0) {
+            lines.push('  Artifacts:')
+            for (const a of artifacts.slice(0, 12)) {
+              lines.push(`  ${a}`)
+            }
+          }
+          return lines.join('\n')
+        })
+        .filter(Boolean)
+        .join('\n')
+      return recent ? `### Tab ${idx + 1}: ${s.title}\n${recent}` : ''
+    })
+    .filter(Boolean)
+
+  return sections.join('\n\n').slice(0, maxTotalChars)
+}
+
+export function formatStageWorktreeDiffsForCompaction(
+  diffs: ReadonlyArray<WorktreeDiffResult | null | undefined>,
+  maxTotalChars = 6_000
+): string {
+  const seenPaths = new Set<string>()
+  const validDiffs: WorktreeDiffResult[] = []
+  for (const d of diffs) {
+    if (!d?.ok) continue
+    const key = d.worktreePath?.trim() || `${d.branch ?? ''}:${d.commitSha ?? ''}`
+    if (seenPaths.has(key)) continue
+    seenPaths.add(key)
+    validDiffs.push(d)
+  }
+  if (validDiffs.length === 0) return ''
+
+  const perBudget = Math.max(1_200, Math.floor(maxTotalChars / validDiffs.length))
+  const parts: string[] = []
+
+  for (const d of validDiffs) {
+    const repoLabel = d.worktreePath ? path.basename(d.worktreePath) : 'workspace'
+    const headerLines = [
+      validDiffs.length > 1 ? `### Repo: ${repoLabel}` : '',
+      d.branch
+        ? `Branch: ${d.branch}${d.commitSha ? ` @ ${d.commitSha}` : ''}`
+        : '',
+      d.recentCommits?.length
+        ? `Recent Commits:\n${d.recentCommits.slice(0, 10).map((c) => `- ${c}`).join('\n')}`
+        : '',
+      d.changedFiles?.length
+        ? `Changed Files (${d.changedFiles.length}):\n${d.changedFiles.slice(0, 25).map((f) => `- ${f}`).join('\n')}`
+        : '',
+      d.statsSummary?.trim()
+        ? `Diff Stat:\n${d.statsSummary.trim().slice(0, 1_200)}`
+        : ''
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+
+    const remainingForHunks = perBudget - headerLines.length - 48
+    const diffText = d.diffText?.trim() ?? ''
+    const hunkBlock =
+      diffText && remainingForHunks >= 300
+        ? `Git Diff (bounded):\n\`\`\`diff\n${diffText.slice(0, remainingForHunks)}\n\`\`\``
+        : ''
+
+    parts.push([headerLines, hunkBlock].filter(Boolean).join('\n\n').slice(0, perBudget))
+  }
+
+  return parts.join('\n\n').slice(0, maxTotalChars)
+}
+
 export class LocalAgentEngine {
   private readonly onAcpQuota?: LocalAgentEngineOptions['onAcpQuota']
   private readonly createUsageReporter?: LocalAgentEngineOptions['createUsageReporter']
@@ -1384,6 +1713,7 @@ export class LocalAgentEngine {
   private readonly withComputerReadOnlyFreeze?: LocalAgentEngineOptions['withComputerReadOnlyFreeze']
   private readonly getKnowledgeMcpConfig?: LocalAgentEngineOptions['getKnowledgeMcpConfig']
   private readonly getWorkbenchMcpConfig?: () => WorkbenchMcpConfig | null
+  private readonly getStageNote?: LocalAgentEngineOptions['getStageNote']
   private readonly workflowSuggestions?: WorkflowSuggestionStore
   private readonly withWorkbenchReadOnlyFreeze?: LocalAgentEngineOptions['withWorkbenchReadOnlyFreeze']
   private readonly withWorkbenchSessionReadOnlyFreeze?: LocalAgentEngineOptions['withWorkbenchSessionReadOnlyFreeze']
@@ -1441,6 +1771,7 @@ export class LocalAgentEngine {
   >()
   private readonly autoCompactCooldownTurns = new Map<string, number>()
   private readonly postCompactRefreshSessions = new Set<string>()
+  private readonly postCompactStageNoteRefreshSessions = new Set<string>()
   private readonly preCompactUtilityQueues = new Map<string, Promise<unknown>>()
   private readonly preCompactUtilityState = new Map<
     string,
@@ -1498,6 +1829,7 @@ export class LocalAgentEngine {
     this.withComputerReadOnlyFreeze = options.withComputerReadOnlyFreeze
     this.getKnowledgeMcpConfig = options.getKnowledgeMcpConfig
     this.getWorkbenchMcpConfig = options.getWorkbenchMcpConfig
+    this.getStageNote = options.getStageNote
     this.workflowSuggestions = options.workflowSuggestions
     this.withWorkbenchReadOnlyFreeze = options.withWorkbenchReadOnlyFreeze
     this.withWorkbenchSessionReadOnlyFreeze = options.withWorkbenchSessionReadOnlyFreeze
@@ -1979,6 +2311,7 @@ export class LocalAgentEngine {
       role: child.subagentMeta.role ?? null,
       title: child.title,
       model: child.modelId ?? undefined,
+      reasoningEffort: child.reasoningEffort ?? null,
       workspacePath: child.workspacePath,
       worktreeBranch: child.worktreeBranch,
       status,
@@ -4667,6 +5000,8 @@ export class LocalAgentEngine {
           if (summary) this.pendingHandoffContexts.set(session.id, summary)
         } else if (session.agentType !== 'codex') {
           this.postCompactRefreshSessions.add(session.id)
+        } else if (session.requirementId && session.requirementStageId) {
+          this.postCompactStageNoteRefreshSessions.add(session.id)
         }
 
         const text = this.formatCompactMessageText(Boolean(native), extractedItems)
@@ -4800,6 +5135,8 @@ export class LocalAgentEngine {
         if (summary) this.pendingHandoffContexts.set(sessionId, summary)
       } else if (session.agentType !== 'codex') {
         this.postCompactRefreshSessions.add(sessionId)
+      } else if (session.requirementId && session.requirementStageId) {
+        this.postCompactStageNoteRefreshSessions.add(sessionId)
       }
 
       const text = this.formatCompactMessageText(Boolean(native), extractedItems)
@@ -5122,6 +5459,7 @@ export class LocalAgentEngine {
     this.pendingHandoffContexts.delete(id)
     this.pendingTurnContexts.delete(id)
     this.postCompactRefreshSessions.delete(id)
+    this.postCompactStageNoteRefreshSessions.delete(id)
     this.autoCompactCooldownTurns.delete(id)
     this.bumpSessionTitleEpoch(id)
     this.sessionTitleEpochs.delete(id)
@@ -5322,6 +5660,7 @@ export class LocalAgentEngine {
       this.pendingHandoffContexts.delete(session.id)
       this.pendingTurnContexts.delete(session.id)
       this.postCompactRefreshSessions.delete(session.id)
+      this.postCompactStageNoteRefreshSessions.delete(session.id)
       this.autoCompactCooldownTurns.delete(session.id)
       this.sessionTitleEpochs.delete(session.id)
       this.pendingAutoTitlePromises.delete(session.id)
@@ -5759,15 +6098,33 @@ export class LocalAgentEngine {
       !isFirstTurn &&
       session.agentType !== 'codex' &&
       this.postCompactRefreshSessions.has(session.id)
+    const needsCodexPostCompactStageNoteRefresh =
+      !isFirstTurn &&
+      session.agentType === 'codex' &&
+      this.postCompactStageNoteRefreshSessions.has(session.id)
+    const shouldReadStageNote = Boolean(
+      this.getStageNote &&
+        session.requirementId &&
+        session.requirementStageId &&
+        isReqDevRetrievalEnabled &&
+        (isFirstTurn ||
+          needsPostCompactRefresh ||
+          needsCodexPostCompactStageNoteRefresh ||
+          (isDevWorkbenchTurn && isDirectInteractiveChat))
+    )
     // Keep Turn-1 Frozen Snapshot even on Turn-1 `/goal` (skip only on explicit goalAction resume/control turns).
     const allowSnapshot = isFirstTurn || needsPostCompactRefresh || (!goalObjective && !input.goalAction)
-    const [personalPrefs, personalTagNetwork] =
+    const [personalPrefs, personalTagNetwork, currentStageNote] = await Promise.all([
       isDirectInteractiveChat && allowSnapshot && input.goalAction !== 'resume'
-        ? await Promise.all([
-            this.getPersonalPreferencesSnapshot?.().catch(() => null) ?? Promise.resolve(null),
-            this.getPersonalTagNetwork?.().catch(() => null) ?? Promise.resolve(null)
-          ])
-        : [null, null]
+        ? (this.getPersonalPreferencesSnapshot?.().catch(() => null) ?? Promise.resolve(null))
+        : Promise.resolve(null),
+      isDirectInteractiveChat && allowSnapshot && input.goalAction !== 'resume'
+        ? (this.getPersonalTagNetwork?.().catch(() => null) ?? Promise.resolve(null))
+        : Promise.resolve(null),
+      shouldReadStageNote
+        ? (this.getStageNote!(sessionSpaceKey, session.requirementId!, session.requirementStageId!).catch(() => null))
+        : Promise.resolve(null)
+    ])
     const frozenKnowledge =
       !review && isEnterpriseSpaceKey(sessionSpaceKey) && allowSnapshot && input.goalAction !== 'resume'
         ? this.getKnowledgeContext?.(session, personalPrefs, personalTagNetwork)
@@ -5791,10 +6148,19 @@ export class LocalAgentEngine {
 
     const handoff = this.pendingHandoffContexts.get(session.id) ??
       (isFirstTurn && !isFirstUserMessage && !review ? buildHandoffSummary(session.messages.slice(0, -2)) : '')
+    const localStageNoteBlock =
+      (isFirstTurn || needsPostCompactRefresh || needsCodexPostCompactStageNoteRefresh) &&
+      currentStageNote &&
+      !hasDuplicateStageNoteContext(currentStageNote, [handoff, ...turnContextPrefixes])
+        ? buildLocalStageNoteContextBlock(currentStageNote, STAGE_NOTE_AGENT_MAX_TOTAL_CHARS)
+        : null
     let systemContext: string | undefined
     let fallbackSystemContext: string | undefined
     if (isFirstTurn) {
       const turn1Parts = [...staticStartParts]
+      if (localStageNoteBlock) {
+        turn1Parts.push(localStageNoteBlock)
+      }
       if (handoff) {
         this.pendingHandoffContexts.delete(session.id)
         turn1Parts.push(handoff)
@@ -5806,16 +6172,31 @@ export class LocalAgentEngine {
         this.pendingHandoffContexts.delete(session.id)
         this.queueTurnContext(session.id, handoff)
       }
-      systemContext = staticSessionStartContext
+      const refreshParts = [staticSessionStartContext, localStageNoteBlock].filter(Boolean)
+      systemContext = refreshParts.length > 0 ? refreshParts.join('\n\n') : undefined
       fallbackSystemContext = staticSessionStartContext
     } else {
       if (handoff) {
         this.pendingHandoffContexts.delete(session.id)
         this.queueTurnContext(session.id, handoff)
       }
+      if (needsCodexPostCompactStageNoteRefresh && localStageNoteBlock) {
+        turnContextPrefixes.unshift(localStageNoteBlock)
+      }
       systemContext = undefined
       fallbackSystemContext = staticSessionStartContext
     }
+
+    const injectStageNoteTurnCheck =
+      isDevWorkbenchTurn &&
+      isDirectInteractiveChat &&
+      Boolean(session.requirementStageId) &&
+      shouldInjectStageNoteTurnCheck({
+        isFirstTurn,
+        userPromptText: text,
+        stageNote: currentStageNote,
+        messages: session.messages.slice(0, -2)
+      })
 
     const baseTurnText = text || (nativeCommand ? '' : tMain('engine.attachmentOnlyPrompt'))
     const turnText =
@@ -5843,9 +6224,7 @@ export class LocalAgentEngine {
     void adapter
       .sendTurn({
         sessionId: session.id,
-        knowledgeContext: isDevWorkbenchTurn && isDirectInteractiveChat && session.requirementStageId
-          ? STAGE_NOTE_TURN_CHECK
-          : undefined,
+        knowledgeContext: injectStageNoteTurnCheck ? STAGE_NOTE_TURN_CHECK : undefined,
         signal: controller.signal,
         goalAction: input.goalAction,
         goalObjective,
@@ -5901,6 +6280,9 @@ export class LocalAgentEngine {
             }
             if (event.type === 'turn_completed' && !event.stopped) {
               if (needsPostCompactRefresh) this.postCompactRefreshSessions.delete(session.id)
+              if (needsCodexPostCompactStageNoteRefresh) {
+                this.postCompactStageNoteRefreshSessions.delete(session.id)
+              }
               frozenKnowledge?.delivered()
             }
             this.applyAndForwardEvent(session, event, event.type === 'file_changed' ? checkpoint?.(event.change.path) : undefined)
@@ -6258,10 +6640,24 @@ export class LocalAgentEngine {
         .join('\n')
     }
 
-    const tabSummaries =
-      hasStageNote && !stageNoteStale
-        ? []
-        : stageSessions.map((s, idx) => formatTabSummary(s, idx))
+    const tabSummaries = stageSessions.map((s, idx) => formatTabSummary(s, idx))
+    const recentCorroborationTabs = stageSessions
+      .map((s, idx) => {
+        const turns = s.messages
+          .filter((m) => (m.role === 'user' || m.role === 'assistant') && (!hasStageNote || !isAfterStageNote(m.createdAt)))
+          .slice(-4)
+          .map((m) => {
+            const body = extractMessageText(m).trim()
+            if (!body) return ''
+            return `[${m.role}] ${body.slice(0, 450)}`
+          })
+          .filter(Boolean)
+          .join('\n')
+        return turns ? `### Tab ${idx + 1}: ${s.title}\n${turns}` : ''
+      })
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, 4_000)
     const dispatchesBlock = input.stageDispatchesSummary?.trim()
       ? input.stageDispatchesSummary.trim().slice(0, 3_500)
       : ''
@@ -6510,18 +6906,17 @@ export class LocalAgentEngine {
             .join('\n\n')
         : ''
 
-    // Bounded diff block used when no stage note exists OR when the stage note is stale on cold Path B (tightly capped at 8,000 chars)
-    const fallbackDiffBlock =
-      (!hasStageNote || stageNoteStale) && worktreeDiff?.ok
-        ? [
-            lightweightDiffBlock,
-            worktreeDiff.diffText?.trim()
-              ? `Git Diff (filtered & bounded):\n\`\`\`diff\n${worktreeDiff.diffText.slice(0, 8_000)}\n\`\`\``
-              : ''
-          ]
-            .filter(Boolean)
-            .join('\n\n')
-        : ''
+    // Bounded diff block ALWAYS included on cold Path B when worktreeDiff is available (tightly capped at 8,000 chars)
+    const fallbackDiffBlock = worktreeDiff?.ok
+      ? [
+          lightweightDiffBlock,
+          worktreeDiff.diffText?.trim()
+            ? `Git Diff (filtered & bounded):\n\`\`\`diff\n${worktreeDiff.diffText.slice(0, 8_000)}\n\`\`\``
+            : ''
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+      : ''
 
     const promptHeaderLines: string[] = completionOnly
       ? [
@@ -6584,12 +6979,12 @@ export class LocalAgentEngine {
     if (hasStageNote) {
       promptHeaderLines.push(
         stageNoteStale
-          ? 'A Stage Note is provided for reference, but it is STALE (substantive turns or file changes occurred after it was last updated). Treat the recent session summaries and worktree diff as authoritative for newer work, and reconcile or drop any outdated claims from the Stage Note.'
-          : 'A living Stage Note maintained during this stage is provided as the PRIMARY source of truth. Synthesize and polish it into the handoff document without inventing facts, incorporating any incremental updates or dispatch closure records.'
+          ? 'A local Stage Note (engineering working memory) is provided for reference, but it is STALE (substantive turns or file changes occurred after it was last updated). Treat the recent session context and actual worktree git diff as authoritative for newer work, and reconcile or drop any outdated claims from the Stage Note.'
+          : 'A local Stage Note (engineering working memory) is provided as structured input. Cross-check it against the actual worktree git diff, recent session context, and dispatch records, then synthesize a crisp, concrete teammate-facing handoff (preserving exact repo-relative file paths, API/schema/config contracts, and runnable verification commands without inventing facts).'
       )
     }
     promptHeaderLines.push(
-      'Rules: Do NOT include secrets, tokens, boilerplate greetings, process narration, thinking preamble, or pre-tool commentary (e.g. "我会先核对...", "Let me check..."). Cross-machine portability: NEVER cite machine-local absolute/home/temp paths (`/Users/...`, `/home/...`, `~/Downloads/...`, `~/Desktop/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`) or local `scratch` temp files because downstream teammates on other computers do not have those files—distill the key conclusions/contracts directly and cite only portable references (shared team/Feishu/Figma URLs, repo-relative paths, or git branches/commits/PRs). Do NOT wrap the entire output in a markdown code fence. Return only the final handoff Markdown. Do not call memory tools or propose skills.'
+      'Rules: Do NOT include secrets, tokens, boilerplate greetings, process narration, thinking preamble, or pre-tool commentary (e.g. "我会先核对...", "Let me check..."). Portability: DO include exact repo-relative file paths, symbols, config keys, API/data contracts, runnable verification commands, git branches/commits/PRs, and shared team/Feishu/Figma URLs; omit only machine-local absolute/home/temp prefixes (`/Users/...`, `/home/...`, `~/Downloads/...`, `~/Desktop/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`, or local `scratch` temp files) because downstream teammates on other computers cannot open those local paths. Do NOT wrap the entire output in a markdown code fence. Return only the final handoff Markdown. Do not call memory tools or propose skills.'
     )
     const promptHeader = promptHeaderLines.join('\n')
 
@@ -6708,8 +7103,8 @@ export class LocalAgentEngine {
         promptHeader,
         hasStageNote
           ? stageNoteStale
-            ? `\n## Current Stage Living Note (Stale Reference — verify against newer turns & diff)\n${noteMarkdown.slice(0, 6_000)}`
-            : `\n## Current Stage Living Note (Primary Source)\n${noteMarkdown.slice(0, 6_000)}`
+            ? `\n## Current Stage Local Working Memory (Stale Reference — verify against newer turns & diff)\n${noteMarkdown.slice(0, 6_000)}`
+            : `\n## Current Stage Local Working Memory (Cross-check against warm history & diff)\n${noteMarkdown.slice(0, 6_000)}`
           : '',
         dispatchesBlock
           ? `\n## Stage Dispatches & Rework Status\n${dispatchesBlock}`
@@ -6858,16 +7253,21 @@ export class LocalAgentEngine {
           hasStageNote && !stageNoteStale
             ? [
                 promptHeader,
-                `\n## Current Stage Living Note (Primary Source)\n${noteMarkdown.slice(0, 12_000)}`,
+                `\n## Current Stage Local Working Memory\n${noteMarkdown.slice(0, 12_000)}`,
                 incrementalAllTabs
                   ? `\n## Incremental Updates Since Stage Note\n${incrementalAllTabs}`
+                  : '',
+                recentCorroborationTabs
+                  ? `\n## Recent Stage Session Context (Corroborating Evidence)\n${recentCorroborationTabs}`
                   : '',
                 dispatchesBlock
                   ? `\n## Stage Dispatches & Rework Status\n${dispatchesBlock}`
                   : '',
-                lightweightDiffBlock
-                  ? `\n## Worktree Summary (Metadata & Diff Stat Only)\n${lightweightDiffBlock}`
-                  : ''
+                fallbackDiffBlock
+                  ? `\n## Current Worktree Diff\n${fallbackDiffBlock}`
+                  : lightweightDiffBlock
+                    ? `\n## Worktree Summary (Metadata & Diff Stat Only)\n${lightweightDiffBlock}`
+                    : ''
               ]
                 .filter(Boolean)
                 .join('\n')
@@ -6919,9 +7319,8 @@ export class LocalAgentEngine {
   }
 
   /**
-   * Local utility turn that compacts/reorganizes an existing stage note (plus recent stage session
-   * turns and worktree diff metadata) into a crisp Current-State Stage Brief validated against
-   * deterministic anti-noise rules.
+   * Local utility turn that reorganizes/deduplicates an existing stage note (plus recent stage
+   * session turns/artifacts and multi-worktree diffs) into actionable Engineering Working Memory.
    */
   public async compactStageNote(input: CompactStageNoteInput): Promise<CompactStageNoteResult> {
     await this.init()
@@ -6935,42 +7334,18 @@ export class LocalAgentEngine {
       if (active) stageSessions.unshift(active)
     }
 
-    const existingMd = input.existingNote?.markdown?.trim().slice(0, 6_000) ?? ''
-    const turnsSummary = stageSessions
-      .map((s, idx) => {
-        const recent = s.messages
-          .filter((m) => m.role === 'user' || m.role === 'assistant')
-          .slice(-8)
-          .map((m) => {
-            const body = extractMessageText(m).trim()
-            return body ? `[${m.role}] ${body.slice(0, 500)}` : ''
-          })
-          .filter(Boolean)
-          .join('\n')
-        return recent ? `### Tab ${idx + 1}: ${s.title}\n${recent}` : ''
-      })
-      .filter(Boolean)
-      .join('\n\n')
-      .slice(0, 5_000)
-
-    const diffSummary = input.worktreeDiff?.ok
-      ? [
-          input.worktreeDiff.branch
-            ? `Branch: ${input.worktreeDiff.branch}${input.worktreeDiff.commitSha ? ` @ ${input.worktreeDiff.commitSha}` : ''}`
-            : '',
-          input.worktreeDiff.recentCommits?.length
-            ? `Recent Commits:\n${input.worktreeDiff.recentCommits.slice(0, 10).map((c) => `- ${c}`).join('\n')}`
-            : '',
-          input.worktreeDiff.statsSummary?.trim()
-            ? `Diff Stat:\n${input.worktreeDiff.statsSummary.trim().slice(0, 1_500)}`
-            : input.worktreeDiff.changedFiles?.length
-              ? `Changed Files:\n${input.worktreeDiff.changedFiles.slice(0, 20).map((f) => `- ${f}`).join('\n')}`
-              : ''
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-          .slice(0, 2_500)
-      : ''
+    const existingMd =
+      input.existingNote?.markdown?.trim().slice(0, STAGE_NOTE_AGENT_MAX_TOTAL_CHARS) ?? ''
+    const turnsSummary = formatStageSessionTurnsForCompaction(stageSessions, {
+      maxMessagesPerTab: 12,
+      maxCharsPerMessage: 1_200,
+      maxTotalChars: 10_000
+    })
+    const allDiffs: Array<WorktreeDiffResult | null | undefined> = [
+      ...(input.worktreeDiffs ?? []),
+      input.worktreeDiff
+    ]
+    const diffSummary = formatStageWorktreeDiffsForCompaction(allDiffs, 6_000)
 
     if (!existingMd && !turnsSummary && !diffSummary) {
       return {
@@ -6982,30 +7357,45 @@ export class LocalAgentEngine {
     const stageRole = inferStageWorkRole(input.stageName)
     const roleHeadingGuide =
       stageRole === 'design'
-        ? 'PM/Design stage examples: `## 核心结论`, `## 范围与验收口径` / `## 设计方案与链接`, `## 关键交互决策`, `## 待确认项` / `## 交付注意点`.'
+        ? 'PM/Design stage examples: `## 核心结论`, `## 范围与验收口径` / `## 设计方案与链接`, `## 关键交互决策`, `## 待确认项与交付注意点`.'
         : stageRole === 'qa'
-          ? 'QA/Verification stage examples: `## 测试范围与结论`, `## 遗留问题与风险`, `## 放行核对`.'
+          ? 'QA/Verification stage examples: `## 测试范围与执行方式`, `## 验证结论与缺陷定位`, `## 遗留风险与放行检查`.'
           : stageRole === 'code'
-            ? 'Engineering stage examples: `## 当前方案与决策`, `## 关键变更与契约`, `## 验证与待办`.'
-            : 'Choose 2-4 concise `##` headings matching the actual stage role (e.g. Ops/Growth: `## 变更方案`, `## 发布与回滚`, `## 风险依赖`; PM: `## 核心结论`, `## 范围与验收口径`, `## 待确认项`).'
+            ? 'Engineering stage examples: `## 当前方案与关键决策`, `## 代码变更与接口契约`, `## 验证命令与待办风险`.'
+            : 'Choose 2-4 concise `##` headings matching the actual stage role (e.g. Ops/Growth: `## 变更方案`, `## 发布与回滚步骤`, `## 风险依赖`; PM: `## 核心结论`, `## 范围与验收口径`, `## 待确认项`).'
+
+    const preservedTitles = (input.preservedUserSectionTitles ?? [])
+      .map((t) => t.trim())
+      .filter(Boolean)
 
     const systemContext = [
-      'You are reorganizing a stage note into a crisp, role-adaptive Current-State Stage Brief in Markdown.',
+      'You are performing lossless reorganization of a local stage note into Actionable Engineering Working Memory (工程工作记忆 / 接力手册) in Markdown so a fresh AI session or returning developer can continue immediately without re-reading chat history.',
       'Guidelines:',
-      `- Choose 2–4 concise \`##\` headings that genuinely fit this stage's role (${input.stageName || stageRole}); omit empty headings. ${roleHeadingGuide}`,
-      '- Current-state truth only: keep ONLY the latest conclusions, finalized decisions, deliverables, verification outcomes, and open blockers. Actively DELETE superseded plans, canceled/retried tickets, minute-by-minute timelines, and polling chatter.',
-      '- Cross-machine portability: stage notes flow to downstream teammates on OTHER computers—strip ALL machine-local absolute/home paths (`/Users/...`, `/home/...`, `~/Downloads/...`, `~/Desktop/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`) and local `scratch` temp file references. Distill the key conclusions/contracts directly and cite only portable references (shared Feishu/Figma/team URLs, repo-relative paths, git commits/branches/PRs).',
-      `- Scannable & concise: use short bullet points (\`- **要点**：结论\`, <= 15s scan, no prose walls), never invent facts, and keep total length <= ${STAGE_NOTE_AGENT_MAX_TOTAL_CHARS} chars. Match the language of the source material (Simplified Chinese if Chinese).`,
-      '- Return ONLY the final Markdown brief (no preamble, no outer markdown code fence).'
+      `- Choose 2–4 clear \`##\` headings matching this stage's role (${input.stageName || stageRole}); omit empty headings. ${roleHeadingGuide}`,
+      '- Preserve concrete reusable engineering anchors (do NOT collapse into vague standup/weekly-report summaries):',
+      '  1. Exact repo-relative file paths, symbols/functions/routes, and config/Redis/env keys.',
+      '  2. Concrete API / schema / payload / config contracts (compact Markdown tables and short fenced JSON/code/command blocks are encouraged whenever clearer than prose).',
+      '  3. Directly runnable verification, test, or reproduction commands with observed outcomes (NEVER write bare status counts like "单测 5 项通过" without the runnable command and scope).',
+      '  4. Key technical/product decisions WITH rationale (Why), plus known pitfalls or rejected approaches.',
+      '  5. Open blockers and next steps WITH actionable entry points (exact repro case, file/line, log/command, or specific hypothesis to verify; NEVER write vague "待核对 A/B/C").',
+      '- Deduplicate & prune noise only: remove superseded plans, canceled/retried tickets, minute-by-minute polling timelines, and mid-debug chatter—while keeping every current concrete anchor intact.',
+      '- Portability (positive-first): ALWAYS keep exact repo-relative paths, symbols, config keys, commands, git commits/branches/PRs, and shared team/Feishu/Figma URLs; omit only machine-local home/temp prefixes (`/Users/...`, `/home/...`, `~/Downloads/...`, `~/Desktop/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`, and local `scratch` temp files).',
+      ...(preservedTitles.length > 0
+        ? [
+            `- User-maintained sections (${preservedTitles.map((t) => `\`## ${t}\``).join(', ')}) are preserved automatically by the system—do NOT rewrite, modify, or duplicate those sections in your output.`
+          ]
+        : []),
+      `- Never invent facts. Keep total length <= ${STAGE_NOTE_AGENT_MAX_TOTAL_CHARS} chars. Match the language of the source material (Simplified Chinese if Chinese).`,
+      '- Return ONLY the final Markdown document (no preamble, no outer markdown code fence).'
     ].join('\n')
 
     const reqLabel = [input.requirementCode, input.requirementTitle].filter(Boolean).join(' · ') || input.requirementId
     const prompt = [
       `Requirement: ${reqLabel}`,
       input.stageName ? `Stage: ${input.stageName}` : '',
-      existingMd ? `\n## Existing Stage Note (distill & clean)\n${existingMd}` : '',
-      turnsSummary ? `\n## Recent Stage Session Turns\n${turnsSummary}` : '',
-      diffSummary ? `\n## Worktree Summary\n${diffSummary}` : ''
+      existingMd ? `\n## Existing Stage Note (reorganize & enrich with concrete anchors)\n${existingMd}` : '',
+      turnsSummary ? `\n## Recent Stage Session Turns & Tool Artifacts\n${turnsSummary}` : '',
+      diffSummary ? `\n## Worktree Changes & Diffs\n${diffSummary}` : ''
     ]
       .filter(Boolean)
       .join('\n')
@@ -7015,7 +7405,7 @@ export class LocalAgentEngine {
     )
     const preferredAgentType =
       input.preferredAgentType ?? stageSessions[0]?.agentType ?? this.getSettings().defaultAgentType
-    const timeoutMs = Math.max(5_000, Math.min(45_000, input.timeoutMs ?? 20_000))
+    const timeoutMs = Math.max(5_000, Math.min(45_000, input.timeoutMs ?? 30_000))
 
     const utilityRes = await this.runFastUtilityTurn({
       prompt,

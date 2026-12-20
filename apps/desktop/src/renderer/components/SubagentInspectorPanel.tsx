@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { agentName } from '@tboat/protocol'
 import {
   AlertCircle,
   Bot,
@@ -18,6 +17,8 @@ import {
 } from 'lucide-react'
 import type { FileLinkHandler } from '../../shared/file-link'
 import type {
+  AgentKind,
+  AgentModelCatalog,
   AppSettings,
   ApprovalDecision,
   GeneratedImageBlock,
@@ -44,9 +45,11 @@ import {
   isSubagentActiveStatus,
   isSubagentRunningStatus,
   resolveEffectiveSubagentStatus,
+  resolveSubagentModelInfo,
   resolveSubagentWorkspaceInfo,
   SubagentAfterParentBadge,
   SubagentList,
+  SubagentModelBadge,
   subagentDisplayTitle,
   SubagentStatusIcon,
   SubagentWorkspaceBadge,
@@ -173,8 +176,10 @@ export interface SubagentInspectorEntry {
 
 export interface SubagentInspectorPanelProps {
   parentSessionId: string | null
+  parentSession?: Pick<LocalSession, 'agentType' | 'modelId' | 'reasoningEffort'> | null
   entries: SubagentInspectorEntry[]
   subagentSessionsById?: Record<string, LocalSession>
+  modelCatalog?: Partial<Record<AgentKind, AgentModelCatalog>>
   selectedEntry: SubagentInspectorEntry | null
   historyTime?: string
   parentTurnLive?: boolean
@@ -267,11 +272,15 @@ function ChildUserBubble({ msg }: { msg: LocalMessage }): React.JSX.Element | nu
 export function SubagentTabs({
   entries,
   selectedId,
-  onSelect
+  onSelect,
+  modelCatalog,
+  parentSession
 }: {
   entries: SubagentInspectorEntry[]
   selectedId?: string
   onSelect?: (id: string) => void
+  modelCatalog?: Partial<Record<AgentKind, AgentModelCatalog>>
+  parentSession?: Pick<LocalSession, 'agentType' | 'modelId' | 'reasoningEffort'> | null
 }): React.JSX.Element {
   const zh = useI18n().locale.startsWith('zh')
   const selectedTab = useRef<HTMLButtonElement>(null)
@@ -298,6 +307,10 @@ export function SubagentTabs({
           sanitizeSubagentText(agent.description).trim() ||
           (zh ? `子任务 ${index + 1}` : `Task ${index + 1}`)
         const name = subagentDisplayTitle(agent, title)
+        const modelInfo = resolveSubagentModelInfo(agent, childSession, modelCatalog, parentSession)
+        const tabTooltip = [title, modelInfo.fullLabel, formatSubagentStatus(status, zh)]
+          .filter(Boolean)
+          .join(' · ')
         return (
           <button
             key={agent.id}
@@ -305,9 +318,9 @@ export function SubagentTabs({
             type="button"
             role="tab"
             aria-selected={active}
-            aria-label={`${name} · ${formatSubagentStatus(status, zh)}`}
+            aria-label={[name, modelInfo.compactLabel, formatSubagentStatus(status, zh)].filter(Boolean).join(' · ')}
             onClick={() => onSelect?.(agent.id)}
-            title={`${title} · ${formatSubagentStatus(status, zh)}`}
+            title={tabTooltip}
             data-active={active}
             className="inspector-tab max-w-[min(13rem,100%)]"
           >
@@ -328,8 +341,10 @@ export function SubagentTabs({
 
 export function SubagentInspectorPanel({
   parentSessionId,
+  parentSession,
   entries,
   subagentSessionsById,
+  modelCatalog,
   selectedEntry: effectiveEntry,
   historyTime,
   parentTurnLive,
@@ -454,14 +469,19 @@ export function SubagentInspectorPanel({
     )
   }
 
-  const engineKind = agent.agentType ?? childSession?.agentType
-  const engineLabel = engineKind ? agentName(engineKind) : null
-  const modelLabel = agent.model || childSession?.modelId || null
   const cleanTitle = sanitizeSubagentText(agent.title).trim()
   const cleanDescription = sanitizeSubagentText(agent.description).trim()
   const cleanMessage = sanitizeSubagentText(agent.message).trim()
-  const details = [agent.role && agent.role !== subagentDisplayTitle(agent, cleanTitle || agent.role)
-    ? agent.role : null, engineLabel, modelLabel].filter(Boolean).join(' · ')
+  const roleLabel =
+    agent.role && agent.role !== subagentDisplayTitle(agent, cleanTitle || agent.role)
+      ? agent.role
+      : null
+  const modelInfo = resolveSubagentModelInfo(
+    agent,
+    childSession,
+    modelCatalog,
+    ownerSession ?? parentSession
+  )
   const workspaceInfo = resolveSubagentWorkspaceInfo(agent, childSession, ownerSession)
   const workspacePath = workspaceInfo.workspacePath
   const effectiveParentTurnLive = ownerSession
@@ -624,7 +644,8 @@ export function SubagentInspectorPanel({
               {formatSubagentStatus(status, zh)}
             </span>
           )}
-          {details && <span title={details} className="truncate">· {details}</span>}
+          {roleLabel && <span title={roleLabel} className="truncate">· {roleLabel}</span>}
+          <SubagentModelBadge info={modelInfo} showEngineName className="max-w-72" />
           <SubagentWorkspaceBadge
             info={workspaceInfo}
             className={workspaceInfo.mode === 'worktree' ? 'max-w-52' : 'shrink-0'}
@@ -716,7 +737,9 @@ export function SubagentInspectorPanel({
                           agents={msg.subagents}
                           live={!settled}
                           parentSessionId={childSession.id}
+                          parentSession={childSession}
                           subagentSessionsById={subagentSessionsById}
+                          modelCatalog={modelCatalog}
                           onInspectSubagent={onSelectSubagent}
                           canInspectSubagent={(nestedAgent) =>
                             entries.some(

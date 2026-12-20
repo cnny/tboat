@@ -19,7 +19,6 @@ import {
   selectActiveSprint,
   soleDepartmentId,
   getStageAssigneeIds,
-  getUnfinishedDependencies,
   hasMinimumRole,
   isStageAssignedToUser,
   type Locale,
@@ -143,7 +142,6 @@ function toCompactRequirementItem(r: Requirement) {
       stepIndex: s.stepIndex,
       status: s.status,
       dependsOnStageIds: s.dependsOnStageIds ?? [],
-      waitingForStageIds: getUnfinishedDependencies(r.stages, s.id).map((dependency) => dependency.id),
       blockedReason: s.blockedReason ?? null,
       assignees: s.assignees.map((a) => ({
         userId: a.userId,
@@ -579,8 +577,8 @@ export function registerRequirementBoardMcpTools(
     'create_requirement',
     tLocale(
       locale,
-      'Create a requirement from stages or templateId. Use dependsOnPositions for required earlier stage positions (zero-based). Independent stages can run in parallel.',
-      '按 stages 或 templateId 创建需求。将必须先完成的阶段位置填入 dependsOnPositions，位置从 0 开始。独立阶段可以并行。',
+      'Create a requirement from stages or templateId. Optionally use dependsOnPositions (zero-based earlier stage positions) for default handoff routing and upstream reference; stages never block each other and can start in parallel at any time.',
+      '按 stages 或 templateId 创建需求。可选通过 dependsOnPositions（从 0 开始的上游阶段位置）配置默认交接路由与上游参考；各阶段互不阻塞，任何阶段均可随时开始处理与并行推进。',
     ),
     {
       title: z.string().min(1).max(240),
@@ -757,8 +755,8 @@ export function registerRequirementBoardMcpTools(
     'update_requirement',
     tLocale(
       locale,
-      'Update requirement details or cancel/reopen via lifecycleAction. To move a requirement between sprints, send only requirementId or requirementCode plus sprintId from list_sprints (null for backlog). To edit the flow, send the full ordered stages list, preserving IDs. Use zero-based dependsOnPositions for dependencies. Use workflow commands to change status.',
-      '更新需求信息，或通过 lifecycleAction 取消和重新开启需求。移动迭代时只传 requirementId 或 requirementCode 和从 list_sprints 获取的 sprintId，移回未排期时传 null。编辑流程时提交完整阶段列表并保留原 ID。用 dependsOnPositions 指定前置阶段，位置从 0 开始。状态变更请用流转命令。',
+      'Update requirement details or cancel/reopen via lifecycleAction. To move a requirement between sprints, send only requirementId or requirementCode plus sprintId from list_sprints (null for backlog). To edit the flow, send the full ordered stages list, preserving IDs. Use zero-based dependsOnPositions for optional upstream handoff routing (non-blocking). Use workflow commands to change status.',
+      '更新需求信息，或通过 lifecycleAction 取消和重新开启需求。移动迭代时只传 requirementId 或 requirementCode 和从 list_sprints 获取的 sprintId，移回未排期时传 null。编辑流程时提交完整阶段列表并保留原 ID。可选用 dependsOnPositions 指定上游关联阶段（仅用于默认交接路由，不阻塞开始），位置从 0 开始。状态变更请用流转命令。',
     ),
     {
       requirementId: z.string().min(1).optional(),

@@ -10,22 +10,27 @@ import {
   CircleStop,
   Clock,
   CornerDownLeft,
+  Cpu,
   Folder,
   GitBranch,
   Loader2,
   ShieldAlert
 } from 'lucide-react'
 import type {
+  AgentKind,
+  AgentModelCatalog,
   ApprovalDecision,
   LocalMessage,
   LocalMessageBlock,
   LocalSession,
   NativeSubagent,
+  ReasoningEffort,
   RespondAskQuestionInput
 } from '../../shared/types'
 import { isRunningOrPendingBlock } from '../../shared/turn-blocks'
 import { getLocale, t, useI18n, type Locale } from '../i18n'
 import {
+  EFFORT_META,
   isOpaqueCiphertext,
   sanitizeSubagentText,
   SUBAGENT_NATIVE_ROOT_PREFIX_RE,
@@ -33,6 +38,7 @@ import {
 } from '../lib/utils'
 export { isOpaqueCiphertext, sanitizeSubagentText }
 import { AssistantReplyBlocks, groupReply } from './AssistantReplyBlocks'
+import { EngineIcon } from './BrandMark'
 import { isPendingQuestion, QuestionPanel, type AskQuestionBlock } from './QuestionPanel'
 
 export type ApprovalBlock = Extract<LocalMessageBlock, { type: 'approval' }>
@@ -190,6 +196,152 @@ export function formatBackgroundAfterParentLabel(
     return t('chat.subagent.afterParent.waitingParent', undefined, locale)
   }
   return t('chat.subagent.afterParent.running', undefined, locale)
+}
+
+export interface SubagentModelInfo {
+  engineKind: AgentKind | null
+  engineLabel: string | null
+  rawModelId: string | null
+  modelDisplayName: string | null
+  reasoningEffort: ReasoningEffort | null
+  effortLabel: string | null
+  compactLabel: string | null
+  fullLabel: string | null
+  hint: string | null
+}
+
+function isKnownReasoningEffort(value: string): value is ReasoningEffort {
+  return Object.prototype.hasOwnProperty.call(EFFORT_META, value)
+}
+
+export function resolveSubagentModelInfo(
+  agent: Pick<NativeSubagent, 'source' | 'agentType' | 'model' | 'reasoningEffort'>,
+  childSession?: Pick<LocalSession, 'agentType' | 'modelId' | 'reasoningEffort'> | null,
+  modelCatalog?: Partial<Record<AgentKind, AgentModelCatalog>>,
+  parentSession?: Pick<LocalSession, 'agentType' | 'modelId' | 'reasoningEffort'> | null
+): SubagentModelInfo {
+  const engineKind: AgentKind | null =
+    agent.agentType ??
+    childSession?.agentType ??
+    (agent.source !== 'tboat' ? parentSession?.agentType : undefined) ??
+    null
+  const engineLabel = engineKind ? agentName(engineKind) : null
+
+  const candidateFromAgent = typeof agent.model === 'string' ? agent.model.trim() : ''
+  const explicitAgentModel =
+    candidateFromAgent && candidateFromAgent.toLowerCase() !== 'inherit' ? candidateFromAgent : ''
+  const candidateFromChild =
+    typeof childSession?.modelId === 'string' ? childSession.modelId.trim() : ''
+  const canInheritParentModel =
+    agent.source !== 'tboat' &&
+    (!engineKind || !parentSession?.agentType || parentSession.agentType === engineKind)
+  const inheritedParentModel =
+    canInheritParentModel && typeof parentSession?.modelId === 'string'
+      ? parentSession.modelId.trim()
+      : ''
+  const rawModelId = explicitAgentModel || candidateFromChild || inheritedParentModel || null
+
+  let matchedDisplayName: string | null = null
+  let variantEffort: ReasoningEffort | null = null
+  const catalogModels = engineKind ? modelCatalog?.[engineKind]?.models ?? [] : []
+  if (rawModelId && catalogModels.length > 0) {
+    const exact =
+      catalogModels.find((m) => m.id === rawModelId) ??
+      catalogModels.find((m) => m.id.toLowerCase() === rawModelId.toLowerCase())
+    if (exact) {
+      matchedDisplayName = exact.displayName?.trim() || exact.id
+    } else {
+      const lowerRaw = rawModelId.toLowerCase()
+      for (const m of catalogModels) {
+        if (!m.variantMap) continue
+        const variantEntry = Object.entries(m.variantMap).find(
+          ([, variantId]) => variantId === rawModelId || variantId.toLowerCase() === lowerRaw
+        )
+        if (variantEntry) {
+          matchedDisplayName = m.displayName?.trim() || m.id
+          if (isKnownReasoningEffort(variantEntry[0])) {
+            variantEffort = variantEntry[0]
+          }
+          break
+        }
+      }
+    }
+  }
+
+  const modelDisplayName = matchedDisplayName || rawModelId
+  const reasoningEffort: ReasoningEffort | null =
+    childSession?.reasoningEffort ??
+    agent.reasoningEffort ??
+    variantEffort ??
+    (!explicitAgentModel && !candidateFromChild && inheritedParentModel
+      ? (parentSession?.reasoningEffort ?? null)
+      : null)
+  const effortLabel = reasoningEffort ? (EFFORT_META[reasoningEffort]?.label || reasoningEffort) : null
+  const modelWithEffort = modelDisplayName
+    ? effortLabel
+      ? `${modelDisplayName} · ${effortLabel}`
+      : modelDisplayName
+    : null
+  const compactLabel = modelWithEffort ?? engineLabel
+  const redundantEngine = Boolean(
+    engineLabel &&
+      modelDisplayName &&
+      modelDisplayName.toLowerCase().startsWith(engineLabel.toLowerCase())
+  )
+  const fullLabel = modelWithEffort
+    ? engineLabel && !redundantEngine
+      ? `${engineLabel} · ${modelWithEffort}`
+      : modelWithEffort
+    : engineLabel
+
+  const modelHintPart =
+    modelDisplayName && rawModelId && modelDisplayName !== rawModelId
+      ? `${modelDisplayName} (${rawModelId})`
+      : modelDisplayName
+  const hintParts = [
+    engineLabel && (!modelDisplayName || !redundantEngine) ? engineLabel : null,
+    modelHintPart,
+    effortLabel
+  ].filter(Boolean)
+  const hint = hintParts.length > 0 ? hintParts.join(' · ') : null
+
+  return {
+    engineKind,
+    engineLabel,
+    rawModelId,
+    modelDisplayName,
+    reasoningEffort,
+    effortLabel,
+    compactLabel,
+    fullLabel,
+    hint
+  }
+}
+
+export function SubagentModelBadge({
+  info,
+  showEngineName = false,
+  className = ''
+}: {
+  info: SubagentModelInfo
+  showEngineName?: boolean
+  className?: string
+}): React.JSX.Element | null {
+  const label = showEngineName ? info.fullLabel : info.compactLabel
+  if (!label) return null
+  return (
+    <span
+      title={info.hint ?? label}
+      className={`inline-flex min-w-0 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/80 px-1.5 py-0.5 text-micro leading-none text-[var(--ink-secondary)] ${className}`}
+    >
+      {info.engineKind ? (
+        <EngineIcon kind={info.engineKind} size={11} />
+      ) : (
+        <Cpu strokeWidth={1.6} className="size-2.5 shrink-0 text-[var(--ink-muted)]" />
+      )}
+      <span className="truncate">{label}</span>
+    </span>
+  )
 }
 
 export function SubagentWorkspaceBadge({
@@ -571,7 +723,9 @@ export interface SubagentListProps {
   agents: NativeSubagent[]
   live: boolean
   parentSessionId?: string | null
+  parentSession?: Pick<LocalSession, 'agentType' | 'modelId' | 'reasoningEffort'> | null
   subagentSessionsById?: Record<string, LocalSession>
+  modelCatalog?: Partial<Record<AgentKind, AgentModelCatalog>>
   onInspectSubagent?: (subagentId: string) => void
   canInspectSubagent?: (agent: NativeSubagent) => boolean
   onCancelSubagent?: (subagentId: string, parentSessionId?: string) => Promise<void> | void
@@ -597,7 +751,9 @@ function SubagentCard({
   index,
   parentTurnLive,
   parentSessionId,
+  parentSession,
   childSession,
+  modelCatalog,
   onInspectSubagent,
   canInspectSubagent,
   onCancelSubagent,
@@ -609,7 +765,9 @@ function SubagentCard({
   index: number
   parentTurnLive: boolean
   parentSessionId?: string | null
+  parentSession?: Pick<LocalSession, 'agentType' | 'modelId' | 'reasoningEffort'> | null
   childSession?: LocalSession | null
+  modelCatalog?: Partial<Record<AgentKind, AgentModelCatalog>>
   onInspectSubagent?: (subagentId: string) => void
   canInspectSubagent?: (agent: NativeSubagent) => boolean
   onCancelSubagent?: SubagentListProps['onCancelSubagent']
@@ -657,15 +815,16 @@ function SubagentCard({
     childSession?.title ||
     cleanDescription ||
     `${zh ? '子任务 ' : 'Task '}${index + 1}`
-  const engineKind = agent.agentType ?? childSession?.agentType
-  const engineLabel = engineKind ? agentName(engineKind) : null
-  const modelLabel = agent.model || childSession?.modelId || null
   const displayTitle = subagentDisplayTitle(agent, title)
-  const details = [agent.role !== displayTitle ? agent.role : null, engineLabel, modelLabel]
-    .filter(Boolean)
-    .join(' · ')
+  const roleLabel = agent.role && agent.role !== displayTitle ? agent.role : null
+  const modelInfo = resolveSubagentModelInfo(agent, childSession, modelCatalog, parentSession)
   const workspaceInfo = resolveSubagentWorkspaceInfo(agent, childSession)
-  const titleHint = [title, details, formatSubagentWorkspaceLabel(workspaceInfo, locale)]
+  const titleHint = [
+    title,
+    roleLabel,
+    modelInfo.hint ?? modelInfo.fullLabel,
+    formatSubagentWorkspaceLabel(workspaceInfo, locale)
+  ]
     .filter(Boolean)
     .join('\n')
 
@@ -736,11 +895,12 @@ function SubagentCard({
                   {statusLabel}
                 </span>
               )}
-              {details && (
-                <span title={details} className="hidden max-w-[44%] truncate text-caption text-[var(--ink-muted)] @sm:block">
-                  {details}
+              {roleLabel && (
+                <span title={roleLabel} className="hidden max-w-32 truncate text-caption text-[var(--ink-muted)] @sm:inline">
+                  {roleLabel}
                 </span>
               )}
+              <SubagentModelBadge info={modelInfo} className="max-w-52" />
               <SubagentWorkspaceBadge
                 info={workspaceInfo}
                 className={workspaceInfo.mode === 'worktree' ? 'max-w-44' : 'shrink-0'}
@@ -818,7 +978,7 @@ function SubagentCard({
       {!canInspect && fallbackExpanded && (
         <div className="mt-2 ml-5 max-h-72 space-y-2 overflow-auto rounded-lg bg-[var(--bg-subtle)]/60 p-2.5 text-caption text-[var(--ink-secondary)]">
           <div className="font-mono text-micro text-[var(--ink-muted)]">
-            {[modelLabel, agent.id].filter(Boolean).join(' · ')}
+            {[modelInfo.hint ?? modelInfo.fullLabel, agent.id].filter(Boolean).join(' · ')}
           </div>
           {cleanDescription && <p className="whitespace-pre-wrap break-words">{cleanDescription}</p>}
           {agent.blocks?.length ? (
@@ -844,7 +1004,9 @@ export function SubagentList({
   agents,
   live,
   parentSessionId,
+  parentSession,
   subagentSessionsById,
+  modelCatalog,
   onInspectSubagent,
   canInspectSubagent,
   onCancelSubagent,
@@ -973,7 +1135,9 @@ export function SubagentList({
                 index={index}
                 parentTurnLive={live}
                 parentSessionId={parentSessionId}
+                parentSession={parentSession}
                 childSession={childSession}
+                modelCatalog={modelCatalog}
                 onInspectSubagent={onInspectSubagent}
                 canInspectSubagent={canInspectSubagent}
                 onCancelSubagent={onCancelSubagent}

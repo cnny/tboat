@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  deriveMyRequirementPerspective,
   findDefaultCompletionTarget,
+  findDefaultCompletionTargets,
   findDefaultReworkTarget,
   getCompletionTargetCandidates,
   getPendingActionableForStage,
   getReworkTargetCandidates,
+  getSelfContinuation,
   type RequirementNotification,
   type RequirementStage,
   type RequirementTemplate,
@@ -48,6 +51,7 @@ function makeStage(
     status: partial.status ?? 'pending',
     assigneeUserId: partial.assigneeUserId ?? null,
     assigneeDisplayName: partial.assigneeDisplayName ?? null,
+    ...(partial.dependsOnStageIds ? { dependsOnStageIds: partial.dependsOnStageIds } : {}),
     mandatorySkillIds: partial.mandatorySkillIds ?? [],
     handoffPromptHint: partial.handoffPromptHint ?? null,
     createdAt: partial.createdAt ?? '2026-01-01T00:00:00.000Z',
@@ -507,5 +511,93 @@ test('closed-loop dispatch, rework targets, reply-back completion targeting, and
   assert.deepEqual(
     getPendingActionableForStage(stageNotifs, 'req-1', 'fe', 'u-full').map((n) => n.id),
     ['n-fe-rework']
+  )
+})
+
+test('upstream dependsOnStageIds are non-blocking routing hints: downstream stages can always start, complete, unblock, reopen, and receive handoffs', () => {
+  const design = makeStage({ id: 's-design', name: '方案设计', position: 0, status: 'pending', assigneeUserId: 'u-pm' })
+  const backend = makeStage({
+    id: 's-be',
+    name: '后端开发',
+    position: 1,
+    status: 'pending',
+    assigneeUserId: 'u-be',
+    dependsOnStageIds: ['s-design']
+  })
+  const frontend = makeStage({
+    id: 's-fe',
+    name: '前端开发',
+    position: 2,
+    status: 'active',
+    assigneeUserId: 'u-fe',
+    dependsOnStageIds: ['s-design']
+  })
+  const qa = makeStage({
+    id: 's-qa',
+    name: '联调测试',
+    position: 3,
+    status: 'pending',
+    assigneeUserId: 'u-qa',
+    dependsOnStageIds: ['s-be', 's-fe']
+  })
+  const stages = [design, backend, frontend, qa]
+
+  // Pending downstream stage with unfinished upstream dependencies MUST still allow start
+  const beActions = deriveStageActions(backend, 'u-be', stages)
+  assert.equal(beActions.can.start, true)
+  assert.equal(beActions.primary, 'start')
+
+  // Active downstream stage with unfinished upstream dependencies MUST still allow complete
+  const feActions = deriveStageActions(frontend, 'u-fe', stages)
+  assert.equal(feActions.can.complete, true)
+  assert.equal(feActions.primary, 'complete')
+
+  // Blocked & Done downstream stages with unfinished upstream dependencies MUST still allow unblock & reopen
+  const blockedQa = { ...qa, status: 'blocked' as const }
+  assert.equal(deriveStageActions(blockedQa, 'u-qa', [design, backend, frontend, blockedQa]).can.unblock, true)
+  const doneQa = { ...qa, status: 'done' as const }
+  assert.equal(deriveStageActions(doneQa, 'u-qa', [design, backend, frontend, doneQa]).can.reopen, true)
+
+  // Default completion targets still use dependsOnStageIds for parallel fan-out routing
+  assert.deepEqual(
+    findDefaultCompletionTargets(stages, 's-design').map((s) => s.id),
+    ['s-be', 's-fe']
+  )
+  assert.deepEqual(
+    findDefaultCompletionTargets(stages, 's-fe').map((s) => s.id),
+    ['s-qa']
+  )
+
+  // Receiving a handoff from one upstream stage surfaces hasUpstreamHandoff even while another upstream stage is still unfinished
+  const partialUpstreamHandoff: StageHandoff = {
+    id: 'h-fe-done',
+    requirementId: 'req-1',
+    teamId: 'team-1',
+    fromStageId: 's-fe',
+    toStageId: 's-qa',
+    toStageIds: ['s-qa'],
+    version: 1,
+    handoffKind: 'stage_complete',
+    syncOnly: false,
+    markdownContent: 'Frontend ready for early testing',
+    gitRefs: [],
+    confirmedByUserId: 'u-fe',
+    createdAt: '2026-01-01T05:00:00.000Z'
+  }
+  const qaPerspective = deriveMyRequirementPerspective(
+    { id: 'req-1', stages: [design, backend, { ...frontend, status: 'done' }, qa], latestHandoffs: [partialUpstreamHandoff] },
+    'u-qa'
+  )
+  assert.equal(qaPerspective.hasUpstreamHandoff, true)
+
+  // Solo owner who starts Build before Plan finishes can still self-continue to Ship
+  const soloStages = [
+    makeStage({ id: 'plan', name: '规划', position: 0, status: 'pending', assigneeUserId: 'u-solo' }),
+    makeStage({ id: 'build', name: '开发', position: 1, status: 'active', assigneeUserId: 'u-solo', dependsOnStageIds: ['plan'] }),
+    makeStage({ id: 'ship', name: '发布', position: 2, status: 'pending', assigneeUserId: 'u-solo', dependsOnStageIds: ['build'] })
+  ]
+  assert.equal(
+    getSelfContinuation({ stages: soloStages, latestHandoffs: [] }, 'build', 'u-solo')?.id,
+    'ship'
   )
 })

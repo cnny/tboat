@@ -1669,7 +1669,14 @@ export function summarizeToolActivity(
       const explicitTitle = readFirstRecordString(subagentRec, ['title', 'role', 'engine'])
       if (explicitTitle) {
         const engine = readFirstRecordString(subagentRec, ['engine'])
-        return engine && engine !== explicitTitle ? `${explicitTitle} (${engine})` : explicitTitle
+        const model = readFirstRecordString(subagentRec, ['model'])
+        const qualifier = [
+          engine && engine !== explicitTitle ? engine : '',
+          model && model !== explicitTitle && model.toLowerCase() !== 'inherit' ? model : ''
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        return qualifier ? `${explicitTitle} (${qualifier})` : explicitTitle
       }
       const singleId = readFirstRecordString(subagentRec, [
         'subagent_id',

@@ -1,4 +1,9 @@
 import { defaultModelEffort, effortOptions } from '../../shared/agents'
+import {
+  inferAttachmentImageMime,
+  MAX_ATTACHMENT_PREVIEW_BYTES,
+  normalizeImageDataUrl
+} from '../../shared/attachments'
 import { agentName } from '@tboat/protocol'
 import type { EnabledAgents } from '../../shared/types'
 import { ProjectChoices } from './RequirementProjectPicker'
@@ -72,16 +77,42 @@ export function shouldSubmitComposer(e: React.KeyboardEvent<HTMLTextAreaElement>
   return sendKey === 'cmd_enter' ? e.metaKey || e.ctrlKey : !e.shiftKey
 }
 
-function localFileAttachment(file: File, kind: LocalAttachment['kind']): LocalAttachment | null {
-  const path = window.tboat.workspace.getPathForFile(file)
-  if (!path) return null
+function readFileAsDataUrl(file: File): Promise<string | null> {
+  return new Promise<string | null>((resolve) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
+    reader.onerror = () => resolve(null)
+    reader.readAsDataURL(file)
+  })
+}
+
+function collectTransferFiles(data: DataTransfer | null | undefined): File[] {
+  if (!data) return []
+  if (data.files && data.files.length > 0) return Array.from(data.files)
+  const fallback: File[] = []
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind !== 'file') continue
+    const file = item.getAsFile()
+    if (file) fallback.push(file)
+  }
+  return fallback
+}
+
+function localFileAttachment(file: File): LocalAttachment | null {
+  const filePath = window.tboat.workspace.getPathForFile(file)
+  if (!filePath) return null
+  const imageMime = inferAttachmentImageMime({
+    name: file.name,
+    path: filePath,
+    mimeType: file.type
+  })
   return {
     id: crypto.randomUUID(),
-    path,
-    name: file.name,
-    kind,
+    path: filePath,
+    name: file.name || basename(filePath),
+    kind: imageMime ? 'image' : 'file',
     size: file.size,
-    mimeType: file.type || undefined
+    mimeType: imageMime || file.type || undefined
   }
 }
 
@@ -96,37 +127,36 @@ export function useComposerAttachments() {
     })
   }
 
-  const handlePickFiles = async (): Promise<void> => {
-    const res = await window.tboat.workspace.pickFiles()
-    if (!res.canceled) addFiles(res.files)
-  }
-
-  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>): Promise<void> => {
-    if (!window.tboat || !e.clipboardData.files.length) return
-    const files: LocalAttachment[] = []
-    const images: File[] = []
-    for (const file of e.clipboardData.files) {
-      // Keep copied files as path references, even when an image could be sent inline.
-      const attachment = localFileAttachment(file, 'file')
-      if (attachment) files.push(attachment)
-      else if (file.type.startsWith('image/')) images.push(file)
+  const hydrateAndSaveImages = async (
+    localEntries: Array<{ attachment: LocalAttachment; file: File }>,
+    inlineImages: File[]
+  ): Promise<void> => {
+    for (const { attachment, file } of localEntries) {
+      if (attachment.kind !== 'image') continue
+      if (file.size <= 0 || file.size > MAX_ATTACHMENT_PREVIEW_BYTES) continue
+      const rawDataUrl = await readFileAsDataUrl(file)
+      if (!rawDataUrl) continue
+      const previewDataUrl = normalizeImageDataUrl(rawDataUrl, attachment.mimeType)
+      setAttachments((prev) =>
+        prev.map((item) =>
+          item.id === attachment.id && !item.previewDataUrl ? { ...item, previewDataUrl } : item
+        )
+      )
     }
-    if (!files.length && !images.length) return
 
-    e.preventDefault()
-    addFiles(files)
-    for (const image of images) {
-      const dataUrl = await new Promise<string | null>((resolve) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
-        reader.onerror = () => resolve(null)
-        reader.readAsDataURL(image)
-      })
-      if (!dataUrl) continue
+    for (const image of inlineImages) {
+      const rawDataUrl = await readFileAsDataUrl(image)
+      if (!rawDataUrl) continue
+      const imageMime =
+        inferAttachmentImageMime({ name: image.name, mimeType: image.type }) || image.type || 'image/png'
+      const dataUrl = normalizeImageDataUrl(rawDataUrl, imageMime)
       const commaIdx = dataUrl.indexOf(',')
       const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
       try {
-        const saved = await window.tboat.agent.saveClipboardImage({ dataBase64, mimeType: image.type })
+        const saved = await window.tboat.agent.saveClipboardImage({
+          dataBase64,
+          mimeType: imageMime
+        })
         setAttachments((prev) => [
           ...prev,
           { ...saved, previewDataUrl: saved.previewDataUrl || dataUrl }
@@ -137,15 +167,45 @@ export function useComposerAttachments() {
     }
   }
 
+  const handlePickFiles = async (): Promise<void> => {
+    const res = await window.tboat.workspace.pickFiles()
+    if (!res.canceled) addFiles(res.files)
+  }
+
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>): Promise<void> => {
+    if (!window.tboat) return
+    const pastedFiles = collectTransferFiles(e.clipboardData)
+    if (!pastedFiles.length) return
+    const localEntries: Array<{ attachment: LocalAttachment; file: File }> = []
+    const inlineImages: File[] = []
+    for (const file of pastedFiles) {
+      // Keep copied files as local path references, preserving image classification for image files.
+      const attachment = localFileAttachment(file)
+      if (attachment) localEntries.push({ attachment, file })
+      else if (file.type.startsWith('image/')) inlineImages.push(file)
+    }
+    if (!localEntries.length && !inlineImages.length) return
+
+    e.preventDefault()
+    addFiles(localEntries.map((entry) => entry.attachment))
+    await hydrateAndSaveImages(localEntries, inlineImages)
+  }
+
   const handleDrop = (e: React.DragEvent): void => {
     e.preventDefault()
-    const next: LocalAttachment[] = []
-    for (const file of e.dataTransfer.files) {
-      const isImg = /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file.name)
-      const attachment = localFileAttachment(file, isImg ? 'image' : 'file')
-      if (attachment) next.push(attachment)
+    if (!window.tboat) return
+    const droppedFiles = collectTransferFiles(e.dataTransfer)
+    if (!droppedFiles.length) return
+    const localEntries: Array<{ attachment: LocalAttachment; file: File }> = []
+    const inlineImages: File[] = []
+    for (const file of droppedFiles) {
+      const attachment = localFileAttachment(file)
+      if (attachment) localEntries.push({ attachment, file })
+      else if (file.type.startsWith('image/')) inlineImages.push(file)
     }
-    addFiles(next)
+    if (!localEntries.length && !inlineImages.length) return
+    addFiles(localEntries.map((entry) => entry.attachment))
+    void hydrateAndSaveImages(localEntries, inlineImages)
   }
 
   return { attachments, setAttachments, handlePickFiles, handlePaste, handleDrop }

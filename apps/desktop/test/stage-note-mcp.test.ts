@@ -8,6 +8,7 @@ import { buildStaticSessionStartRequirementBoardGuidance } from '../src/main/age
 import { buildBotSystemPrompt } from '../src/main/requirements/requirement-bot.js'
 import { StageNoteStore } from '../src/main/requirements/stage-note-store.js'
 import {
+  STAGE_NOTE_TURN_CHECK,
   WORKBENCH_MCP_TOOLS,
   WorkbenchMcpServer,
   buildStaticDevSessionRequirementPointer,
@@ -499,29 +500,49 @@ test('WorkbenchMcpServer exposes stage note tools, allows dev upsert/read withou
   }
 })
 
-test('Static session-start guidance and dev requirement pointer document role-adaptive, portable stage note usage', () => {
+test('Static session-start guidance, dev pointer, MCP tool schema, and STAGE_NOTE_TURN_CHECK enforce Actionable Engineering Working Memory rubric', () => {
   const upsertTool = WORKBENCH_MCP_TOOLS.find((t) => t.name === 'workbench_upsert_stage_note')
   assert.ok(upsertTool)
+  assert.ok(/Working Memory/i.test(upsertTool.description))
   assert.ok(/role-appropriate/i.test(upsertTool.description))
+  assert.ok(/8,000/.test(upsertTool.description))
+  assert.ok(/repo-relative/i.test(upsertTool.description))
+  assert.ok(/tables/i.test(upsertTool.description))
+  assert.ok(/fenced/i.test(upsertTool.description))
+  assert.ok(/prefer `sections`/i.test(upsertTool.description))
   assert.ok(/\/Users\/\.\.\./.test(upsertTool.description))
   assert.ok(/scratch/i.test(upsertTool.description))
-  assert.ok(/4,000/.test(upsertTool.description))
-  const props = (upsertTool.inputSchema.properties ?? {}) as Record<string, { enum?: string[] }>
-  assert.ok(props.markdown, 'Schema must expose recommended whole-brief `markdown` parameter')
+  assert.equal(/<= 15s scan/i.test(upsertTool.description), false, 'Must drop hollow 15s scan standup framing')
+  assert.equal(/Current-State Stage Brief/i.test(upsertTool.description), false, 'Must drop executive brief framing')
+  const props = (upsertTool.inputSchema.properties ?? {}) as Record<
+    string,
+    { enum?: string[]; description?: string }
+  >
+  assert.ok(props.sections, 'Schema must expose `sections` parameter')
+  assert.ok(/Recommended for incremental updates/i.test(props.sections?.description ?? ''))
+  assert.ok(props.markdown, 'Schema must expose whole-note `markdown` parameter')
+  assert.ok(/8,000/.test(props.markdown?.description ?? ''))
   assert.equal(props.section?.enum, undefined, 'Schema must NOT restrict `section` to dev-only canonical keys')
 
   const guidance = buildStaticSessionStartWorkbenchGuidance()
   assert.ok(guidance.includes('workbench_upsert_stage_note'))
   assert.ok(guidance.includes('workbench_read_stage_note'))
-  assert.ok(/Current-State Stage Brief/i.test(guidance))
+  assert.ok(/Working Memory/i.test(guidance))
+  assert.ok(/8,000/.test(guidance))
   assert.ok(/replace-only/i.test(guidance))
+  assert.ok(/Prefer `sections`/i.test(guidance))
   assert.ok(/NEVER call on exploratory Q&A/i.test(guidance))
-  assert.ok(/核心结论/.test(guidance))
+  assert.ok(/核心结论与决策/.test(guidance))
   assert.ok(/设计方案与链接/.test(guidance))
-  assert.ok(/发布与回滚/.test(guidance))
+  assert.ok(/关键文件与接口契约/.test(guidance))
+  assert.ok(/验证命令与结果/.test(guidance))
+  assert.ok(/发布与回滚命令/.test(guidance))
+  assert.ok(/tables/i.test(guidance))
   assert.ok(/\/Users\/\.\.\./.test(guidance))
   assert.ok(/scratch/i.test(guidance))
   assert.ok(/\.tboat-desktop/i.test(guidance))
+  assert.equal(/<= 15s scan/i.test(guidance), false, 'Guidance must drop <= 15s scan framing')
+  assert.equal(/Current-State Stage Brief/i.test(guidance), false, 'Guidance must drop Current-State Stage Brief framing')
   assert.ok(
     /NEVER call both `workbench_get_requirement_overview` and `tboat_board\.get_requirement_context` in the same turn/i.test(guidance),
     'Workbench static guidance must forbid calling both overview and get_requirement_context in the same turn'
@@ -540,12 +561,24 @@ test('Static session-start guidance and dev requirement pointer document role-ad
   })
   assert.ok(pointer.includes('workbench_upsert_stage_note'))
   assert.ok(pointer.includes('workbench_read_stage_note'))
-  assert.ok(/Current-State Stage Brief/i.test(pointer))
+  assert.ok(/Working Memory/i.test(pointer))
+  assert.ok(/8,000/.test(pointer))
   assert.ok(/replace-only/i.test(pointer))
+  assert.ok(/prefer targeted `sections`/i.test(pointer))
   assert.ok(/exploratory Q&A/i.test(pointer))
   assert.ok(/\/Users\/\.\.\./.test(pointer))
   assert.ok(/scratch/i.test(pointer))
+  assert.equal(/<= 15s scan/i.test(pointer), false)
+  assert.equal(/Current-State Stage Brief/i.test(pointer), false)
   assert.ok(/never duplicate `workbench_get_requirement_overview` with `tboat_board\.get_requirement_context`/i.test(pointer))
+
+  // STAGE_NOTE_TURN_CHECK enforces Reusable-Value Bar & targeted `sections` preference
+  assert.ok(STAGE_NOTE_TURN_CHECK.includes('<tboat_stage_note>'))
+  assert.ok(/Reusable-Value Bar/i.test(STAGE_NOTE_TURN_CHECK))
+  assert.ok(/WITHOUT re-reading chat/i.test(STAGE_NOTE_TURN_CHECK))
+  assert.ok(/sections/i.test(STAGE_NOTE_TURN_CHECK))
+  assert.ok(/intermediate debug probes/i.test(STAGE_NOTE_TURN_CHECK))
+  assert.equal(/you MUST call workbench_upsert_stage_note/i.test(STAGE_NOTE_TURN_CHECK), false)
 
   const boardGuidance = buildStaticSessionStartRequirementBoardGuidance(true)
   assert.ok(
@@ -759,7 +792,7 @@ test('Agy ACP auto-approval strictly allows harmless tboat-workbench stage-note/
   }
 })
 
-test('Role-adaptive MCP stage notes: accepts PM/Design/QA/Ops briefs with zero content-regex false positives while enforcing objective permission, scope, lock, user-edit, and 4000-char guardrails', async () => {
+test('Role-adaptive MCP stage notes: accepts PM/Design/QA/Ops working memory with zero content-regex false positives while enforcing objective permission, scope, lock, user-edit, and 8000-char guardrails', async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'tboat-stage-note-roles-'))
   let server: WorkbenchMcpServer | null = null
 
@@ -1011,7 +1044,43 @@ test('Role-adaptive MCP stage notes: accepts PM/Design/QA/Ops briefs with zero c
     assert.equal(clobberPayload.ok, false)
     assert.equal(clobberPayload.blocked, 'user_edited')
 
-    // Agent 4,000-char total cap enforced cleanly on oversized markdown brief
+    // Normal write reports truncated: false and maxChars: 8000 (supports rich tables & fenced commands > 4,000 chars)
+    const richContractRpc = await callMcpRpc(
+      urlFor('sess-qa'),
+      conn.devToken!,
+      'tools/call',
+      {
+        name: 'workbench_upsert_stage_note',
+        arguments: {
+          markdown: [
+            '## 关键文件与接口契约',
+            '',
+            '| 接口 | 文件与符号 | 说明 |',
+            '| --- | --- | --- |',
+            '| `POST /api/v2/rules/lock` | `app/Http/Controllers/RuleLockController.php::lock()` | 校验白名单并写入 Redis `rule:lock:{id}` |',
+            '',
+            `<!-- detail -->\n- ${'D'.repeat(4_200)}`,
+            '',
+            '## 验证命令与结果',
+            '',
+            '```bash',
+            'vendor/bin/phpunit tests/Unit/RuleLockTest.php',
+            '```'
+          ].join('\n')
+        }
+      },
+      9
+    )
+    assert.notEqual(richContractRpc.result?.isError, true)
+    const richPayload = parseToolPayload(richContractRpc)
+    assert.equal(richPayload.ok, true)
+    assert.equal(richPayload.truncated, false)
+    assert.equal(richPayload.maxChars, 8_000)
+    assert.ok(Number(richPayload.totalChars) > 4_000)
+    assert.ok(Number(richPayload.totalChars) <= 8_000)
+    assert.equal(richPayload.warning, undefined)
+
+    // Agent 8,000-char total cap enforced cleanly and explicitly surfaced via `truncated: true`, `maxChars`, and `warning`
     const oversizedRpc = await callMcpRpc(
       urlFor('sess-qa'),
       conn.devToken!,
@@ -1019,15 +1088,21 @@ test('Role-adaptive MCP stage notes: accepts PM/Design/QA/Ops briefs with zero c
       {
         name: 'workbench_upsert_stage_note',
         arguments: {
-          markdown: `## 测试范围与结论\n\n- ${'X'.repeat(5_500)}`
+          markdown: `## 测试范围与复现命令\n\n- ${'X'.repeat(4_600)}\n\n## 缺陷与风险\n\n- ${'Y'.repeat(4_600)}`
         }
       },
-      9
+      10
     )
     assert.notEqual(oversizedRpc.result?.isError, true)
     const oversizedPayload = parseToolPayload(oversizedRpc)
     assert.equal(oversizedPayload.ok, true)
-    assert.ok(Number(oversizedPayload.totalChars) <= 4_000)
+    assert.equal(oversizedPayload.truncated, true)
+    assert.equal(oversizedPayload.maxChars, 8_000)
+    assert.ok(Number(oversizedPayload.totalChars) <= 8_000)
+    assert.ok(
+      typeof oversizedPayload.warning === 'string' && /truncated/i.test(oversizedPayload.warning),
+      `Expected truncation warning in MCP response, got: ${JSON.stringify(oversizedPayload)}`
+    )
   } finally {
     await server?.stop().catch(() => undefined)
     await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)

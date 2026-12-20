@@ -39,6 +39,7 @@ import type {
   TboatMcpEnv,
   WorkspaceFileEntry
 } from '../../shared/types.js'
+import { isVisionImageAttachment } from '../../shared/attachments.js'
 import {
   formatComputerToolTitle,
   isComputerServerName,
@@ -1316,7 +1317,11 @@ function stripLeadingCommandPrefix(text: string, commandName: string): string {
   return match ? (match[1] ?? '').trim() : trimmed
 }
 
-function buildCodexInput(
+function isCodexNativeMentionUri(targetPath: string): boolean {
+  return /^(?:plugin|app|mcp):\/\//i.test(targetPath)
+}
+
+export function buildCodexInput(
   cwd: string,
   text: string,
   attachments?: LocalAttachment[],
@@ -1326,8 +1331,11 @@ function buildCodexInput(
 ): Array<Record<string, unknown>> {
   const input: Array<Record<string, unknown>> = []
   const textContextLines: string[] = []
+  const attachedFileLines: string[] = []
   const seenSkills = new Set<string>()
   const seenMentions = new Set<string>()
+  const seenImages = new Set<string>()
+  const seenAttachedFiles = new Set<string>()
 
   const pushSkill = (rawSlug: string, rawPath?: string, fallbackLabel?: string): void => {
     const exactName = rawSlug.replace(/^\/+/, '').trim()
@@ -1357,14 +1365,16 @@ function buildCodexInput(
     pushSkill(skill.slug || skill.name, skill.path, skill.name)
   }
 
-  // 2. Mentions -> native Codex skill/mention inputs; thread/memory stay in text context
+  // 2. Mentions -> native Codex skill/mention inputs for plugin/app/mcp; local files/folders & thread/memory in text context
+  //    (Codex app-server `mention` only resolves connector/plugin URIs and drops local filesystem paths from the model prompt.)
   for (const m of mentions ?? []) {
     if (m.kind === 'skill') {
       const exactSlug = (m.id || m.label).replace(/^\/+/, '').trim()
       pushSkill(exactSlug, m.path, m.label)
     } else if ((m.kind === 'file' || m.kind === 'folder') && m.path?.trim()) {
       const absPath = resolveAbsPath(m.path.trim(), cwd)
-      pushMention(m.label || path.basename(absPath), absPath)
+      const tag = m.kind === 'folder' ? tMain('adapter.prompt.folderTag') : tMain('adapter.prompt.fileTag')
+      textContextLines.push(`- [${tag}] ${m.label || path.basename(absPath)}: ${absPath}`)
     } else if (m.kind === 'plugin') {
       const uri = m.uri?.trim() || (m.id ? `plugin://${m.id}` : m.path?.trim())
       if (uri) pushMention(m.label || m.id, uri)
@@ -1383,24 +1393,44 @@ function buildCodexInput(
         `- [${tMain('adapter.prompt.memoryTag')}] ${m.label}${m.content ? `\n${m.content}` : ''}`
       )
     } else if (m.path?.trim()) {
-      pushMention(m.label || m.id, resolveAbsPath(m.path.trim(), cwd))
+      const rawPath = m.path.trim()
+      if (isCodexNativeMentionUri(rawPath)) {
+        pushMention(m.label || m.id, rawPath)
+      } else {
+        const absPath = resolveAbsPath(rawPath, cwd)
+        textContextLines.push(`- [${m.kind}] ${m.label || m.id || path.basename(absPath)}: ${absPath}`)
+      }
     }
   }
 
-  // 3. Attachments -> localImage or native file mention
+  // 3. Attachments -> localImage for vision-supported raster images, explicit text file notes for other local files
   for (const att of attachments ?? []) {
-    if (att.kind === 'image') {
-      input.push({ type: 'localImage', path: att.path })
-    } else if (att.path?.trim()) {
-      pushMention(att.name || path.basename(att.path), resolveAbsPath(att.path.trim(), cwd))
+    const rawPath = att.path?.trim()
+    if (!rawPath) continue
+    const absPath = resolveAbsPath(rawPath, cwd)
+    if (isVisionImageAttachment(att)) {
+      if (!seenImages.has(absPath)) {
+        seenImages.add(absPath)
+        input.push({ type: 'localImage', path: absPath })
+      }
+    } else if (!seenAttachedFiles.has(absPath)) {
+      seenAttachedFiles.add(absPath)
+      const label = att.name?.trim() || path.basename(absPath)
+      attachedFileLines.push(`- ${label}: ${absPath}`)
     }
   }
 
-  let fullText =
+  const baseText =
     nativeCommand?.name === 'plan' ? stripLeadingCommandPrefix(text, 'plan') : text
+  const sections: string[] = []
+  if (baseText) sections.push(baseText)
   if (textContextLines.length > 0) {
-    fullText = `${fullText}\n\n${tMain('adapter.prompt.referencedContext')}\n${textContextLines.join('\n')}`
+    sections.push(`${tMain('adapter.prompt.referencedContext')}\n${textContextLines.join('\n')}`)
   }
+  if (attachedFileLines.length > 0) {
+    sections.push(`${tMain('adapter.prompt.attachedFiles')}\n${attachedFileLines.join('\n')}`)
+  }
+  const fullText = sections.join('\n\n')
 
   input.push({ type: 'text', text: fullText, text_elements: [] })
   return input
@@ -3854,7 +3884,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
           child.role = role
           changed = true
         }
-        if (model && !child.model) {
+        if (model && model !== child.model) {
           child.model = model
           changed = true
         }
@@ -4207,11 +4237,16 @@ export class CodexAppServerAdapter implements AgentAdapter {
           sanitizeCodexSubagentText(singleTargetItem?.nickname) ??
           undefined
 
+        const effectiveModel =
+          model ??
+          (!existing?.model
+            ? (rt.modelId ?? rt.threadModel ?? this.cachedCatalog?.defaultModelId ?? undefined)
+            : undefined)
         const child = this.registerSubagentThread(rt, turn, id, {
           parentSubagentId: candidateParentSubagentId,
           title: candidateTitle,
           description: isSpawn && prompt ? prompt : undefined,
-          model,
+          model: effectiveModel,
           status: effectiveStatus,
           allowCrossTurnRebind: subscribableCollabTool
         })
@@ -4235,7 +4270,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
           !existing ||
           emittedStatus !== undefined ||
           Boolean(isSpawn && prompt) ||
-          Boolean(model && model !== prevModel) ||
+          Boolean(effectiveModel && effectiveModel !== prevModel) ||
           Boolean(candidateTitle && candidateTitle !== prevTitle) ||
           Boolean(cleanMessage) ||
           Boolean(cleanError)
@@ -4247,7 +4282,7 @@ export class CodexAppServerAdapter implements AgentAdapter {
             ...(child?.parentSubagentId ? { parentSubagentId: child.parentSubagentId } : {}),
             ...(candidateTitle ? { title: candidateTitle } : {}),
             ...(isSpawn && prompt ? { description: prompt } : {}),
-            ...(model ? { model } : {}),
+            ...(effectiveModel ? { model: effectiveModel } : {}),
             ...(emittedStatus ? { status: emittedStatus } : {}),
             ...(cleanMessage ? { message: cleanMessage } : {}),
             ...(cleanError ? { error: cleanError } : {}),
@@ -4977,8 +5012,12 @@ export class CodexAppServerAdapter implements AgentAdapter {
             sanitizeCodexSubagentText(spawnMeta.agentPath) ??
             null
           const role = spawnMeta.agentRole
+          const existingChild = rt.subagentThreads?.get(childId)
           const model =
-            typeof thread.model === 'string' && thread.model.trim() ? thread.model.trim() : null
+            (typeof thread.model === 'string' && thread.model.trim() ? thread.model.trim() : null) ??
+            (!existingChild?.model
+              ? (rt.modelId ?? rt.threadModel ?? this.cachedCatalog?.defaultModelId ?? null)
+              : null)
           const cwd = typeof thread.cwd === 'string' && thread.cwd.trim() ? thread.cwd.trim() : null
           const status = mapCodexThreadStatus(thread.status) ?? 'running'
           const child = this.registerSubagentThread(rt, trackTurn, childId, {

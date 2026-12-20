@@ -21,7 +21,7 @@ import type {
 } from '../../shared/types.js'
 import type { SpaceManager } from '../spaces/manager.js'
 
-export const STAGE_NOTE_MAX_SECTION_CHARS = 4_000
+export const STAGE_NOTE_MAX_SECTION_CHARS = 5_000
 export const STAGE_NOTE_MAX_TOTAL_CHARS = STAGE_NOTE_USER_MAX_TOTAL_CHARS
 export const STAGE_NOTE_MAX_HISTORY = 5
 export { STAGE_NOTE_AGENT_MAX_TOTAL_CHARS, STAGE_NOTE_USER_MAX_TOTAL_CHARS }
@@ -61,6 +61,7 @@ export interface ReplaceStageNoteBriefInput {
   expectedRevision?: number
   updatedBy?: StageNoteOwner
   forceOverwriteUser?: boolean
+  preserveUserSections?: boolean
   requirementCode?: string | null
   stageName?: string | null
 }
@@ -74,6 +75,10 @@ export interface UpsertStageNoteSectionsResult {
   updatedSections: string[]
   deletedSections: string[]
   skippedUserSections: string[]
+  preservedUserSections?: string[]
+  truncated?: boolean
+  maxChars?: number
+  droppedSections?: string[]
 }
 
 export class StageNoteStoreError extends Error {
@@ -215,44 +220,28 @@ function pushHistory(
   return [...prevHistory, entry].slice(-STAGE_NOTE_MAX_HISTORY)
 }
 
-function enforceNoteLimits(
-  rawSections: StageNoteSection[],
-  limits: {
-    maxSectionChars?: number
-    maxTotalChars?: number
-    sectionOwners?: Record<string, StageNoteOwner>
-  } = {}
+function capSectionsToBudget(
+  inputSections: StageNoteSection[],
+  maxTotalChars: number,
+  maxSectionCap: number
 ): {
   sections: StageNoteSection[]
   markdown: string
+  truncated: boolean
+  droppedSections: string[]
 } {
-  const defaultSectionCap = limits.maxSectionChars ?? STAGE_NOTE_MAX_SECTION_CHARS
-  const baseTotalCap = limits.maxTotalChars ?? STAGE_NOTE_MAX_TOTAL_CHARS
-  const owners = limits.sectionOwners
-
-  let sections: StageNoteSection[] = []
-  let hasUserSection = false
-  for (const sec of rawSections) {
-    const isUser = owners?.[sec.key] === 'user'
-    if (isUser) hasUserSection = true
-    const perSecCap = isUser ? STAGE_NOTE_MAX_SECTION_CHARS : defaultSectionCap
-    const content = trimToMaxChars(sec.content, perSecCap)
-    if (!content) continue
-    sections.push({
-      ...sec,
-      content
-    })
+  let sections = inputSections.slice()
+  let markdown = renderStageNoteMarkdown(sections)
+  if (markdown.length <= maxTotalChars) {
+    return { sections, markdown, truncated: false, droppedSections: [] }
   }
 
-  // If an agent updates a note containing existing user-owned sections, preserve user sections
-  // without shrinking them down to the tighter agent cap.
-  const effectiveTotalCap = hasUserSection
-    ? Math.max(baseTotalCap, STAGE_NOTE_MAX_TOTAL_CHARS)
-    : baseTotalCap
-
-  let markdown = renderStageNoteMarkdown(sections)
-  if (markdown.length <= effectiveTotalCap) {
-    return { sections, markdown }
+  const droppedSections: string[] = []
+  if (maxTotalChars <= 0) {
+    for (const s of sections) {
+      droppedSections.push(s.title || s.key)
+    }
+    return { sections: [], markdown: '', truncated: sections.length > 0, droppedSections }
   }
 
   // Water-filling cap: preserve shorter sections while trimming the longest sections uniformly
@@ -260,18 +249,19 @@ function enforceNoteLimits(
   let overhead = markdown.length - totalContentLen
 
   // If heading overhead alone leaves too little room, drop trailing sections first
-  while (sections.length > 1 && overhead + sections.length * 16 > effectiveTotalCap) {
-    sections = sections.slice(0, -1)
+  while (sections.length > 1 && overhead + sections.length * 16 > maxTotalChars) {
+    const removed = sections.pop()!
+    droppedSections.unshift(removed.title || removed.key)
     markdown = renderStageNoteMarkdown(sections)
     totalContentLen = sections.reduce((acc, s) => acc + s.content.length, 0)
     overhead = markdown.length - totalContentLen
   }
 
-  const contentBudget = Math.max(0, effectiveTotalCap - overhead)
+  const contentBudget = Math.max(0, maxTotalChars - overhead)
   if (totalContentLen > contentBudget && sections.length > 0) {
     // Binary search for max per-section cap T where sum(min(len_i, T)) <= contentBudget
     let lo = 0
-    let hi = Math.max(defaultSectionCap, STAGE_NOTE_MAX_SECTION_CHARS)
+    let hi = maxSectionCap
     while (lo < hi) {
       const mid = Math.floor((lo + hi + 1) / 2)
       let sum = 0
@@ -286,18 +276,22 @@ function enforceNoteLimits(
     }
 
     const cap = lo
-    sections = sections
-      .map((s) => ({
-        ...s,
-        content: s.content.length > cap ? trimToMaxChars(s.content, cap) : s.content
-      }))
-      .filter((s) => s.content.length > 0)
+    const kept: StageNoteSection[] = []
+    for (const s of sections) {
+      const nextContent = s.content.length > cap ? trimToMaxChars(s.content, cap) : s.content
+      if (nextContent.length > 0) {
+        kept.push({ ...s, content: nextContent })
+      } else {
+        droppedSections.push(s.title || s.key)
+      }
+    }
+    sections = kept
     markdown = renderStageNoteMarkdown(sections)
   }
 
   // Final safety guard in case trimming punctuation/newlines shifts rendered length by a few chars
-  while (markdown.length > effectiveTotalCap && sections.length > 0) {
-    const excess = markdown.length - effectiveTotalCap
+  while (markdown.length > maxTotalChars && sections.length > 0) {
+    const excess = markdown.length - maxTotalChars
     let longestIdx = 0
     for (let i = 1; i < sections.length; i += 1) {
       if (sections[i]!.content.length > sections[longestIdx]!.content.length) {
@@ -308,6 +302,7 @@ function enforceNoteLimits(
     const nextMax = target.content.length - excess - 2
     if (nextMax <= 0) {
       sections.splice(longestIdx, 1)
+      droppedSections.push(target.title || target.key)
     } else {
       sections[longestIdx] = {
         ...target,
@@ -317,7 +312,96 @@ function enforceNoteLimits(
     markdown = renderStageNoteMarkdown(sections)
   }
 
-  return { sections, markdown }
+  return { sections, markdown, truncated: true, droppedSections }
+}
+
+function enforceNoteLimits(
+  rawSections: StageNoteSection[],
+  limits: {
+    maxSectionChars?: number
+    maxTotalChars?: number
+    sectionOwners?: Record<string, StageNoteOwner>
+  } = {}
+): {
+  sections: StageNoteSection[]
+  markdown: string
+  truncated: boolean
+  droppedSections: string[]
+  maxChars: number
+} {
+  const defaultSectionCap = limits.maxSectionChars ?? STAGE_NOTE_MAX_SECTION_CHARS
+  const baseTotalCap = limits.maxTotalChars ?? STAGE_NOTE_MAX_TOTAL_CHARS
+  const owners = limits.sectionOwners
+
+  let truncated = false
+  const droppedSections: string[] = []
+  let sections: StageNoteSection[] = []
+  let hasUserSection = false
+  for (const sec of rawSections) {
+    const isUser = owners?.[sec.key] === 'user'
+    if (isUser) hasUserSection = true
+    const clean = sec.content.replace(/\r\n/g, '\n').trim()
+    if (!clean) continue
+    const perSecCap = isUser ? STAGE_NOTE_MAX_SECTION_CHARS : defaultSectionCap
+    const content = trimToMaxChars(clean, perSecCap)
+    if (content.length < clean.length) {
+      truncated = true
+    }
+    if (!content) {
+      droppedSections.push(sec.title || sec.key)
+      truncated = true
+      continue
+    }
+    sections.push({
+      ...sec,
+      content
+    })
+  }
+
+  // If an agent updates a note containing existing user-owned sections, preserve user sections
+  // verbatim without shrinking them down to the tighter agent cap, while still bounding
+  // agent-owned sections to baseTotalCap (and yielding first if total approaches user cap).
+  if (hasUserSection && baseTotalCap < STAGE_NOTE_MAX_TOTAL_CHARS) {
+    const userSections = sections.filter((s) => owners?.[s.key] === 'user')
+    const agentSections = sections.filter((s) => owners?.[s.key] !== 'user')
+    if (agentSections.length > 0) {
+      const userRenderedLen = renderStageNoteMarkdown(userSections).length
+      const remainingUnderMax = Math.max(0, STAGE_NOTE_MAX_TOTAL_CHARS - userRenderedLen - 2)
+      const agentBudget = Math.min(baseTotalCap, remainingUnderMax)
+      const agentRendered = renderStageNoteMarkdown(agentSections)
+      if (agentRendered.length > agentBudget) {
+        const cappedAgent = capSectionsToBudget(agentSections, agentBudget, defaultSectionCap)
+        if (cappedAgent.truncated) truncated = true
+        droppedSections.push(...cappedAgent.droppedSections)
+        const cappedByKey = new Map(cappedAgent.sections.map((s) => [s.key, s]))
+        sections = sections.flatMap((s) => {
+          if (owners?.[s.key] === 'user') return [s]
+          const next = cappedByKey.get(s.key)
+          return next ? [next] : []
+        })
+      }
+    }
+  }
+
+  const effectiveTotalCap = hasUserSection
+    ? Math.max(baseTotalCap, STAGE_NOTE_MAX_TOTAL_CHARS)
+    : baseTotalCap
+
+  const finalCapped = capSectionsToBudget(
+    sections,
+    effectiveTotalCap,
+    Math.max(defaultSectionCap, STAGE_NOTE_MAX_SECTION_CHARS)
+  )
+  if (finalCapped.truncated) truncated = true
+  droppedSections.push(...finalCapped.droppedSections)
+
+  return {
+    sections: finalCapped.sections,
+    markdown: finalCapped.markdown,
+    truncated,
+    droppedSections,
+    maxChars: hasUserSection && baseTotalCap < STAGE_NOTE_MAX_TOTAL_CHARS ? baseTotalCap : effectiveTotalCap
+  }
 }
 
 async function atomicWriteFile(filePath: string, content: string): Promise<void> {
@@ -594,12 +678,12 @@ export class StageNoteStore {
   }
 
   /**
-   * Replace the entire stage note with a complete role-adaptive Markdown brief in 1 atomic revision.
+   * Replace the entire stage note with a complete role-adaptive Markdown working memory in 1 atomic revision.
    * Preserves arbitrary `##` headings while enforcing objective engineering guardrails:
-   * - `aiAutoUpdateLocked` check (`blocked: 'locked'`)
+   * - `aiAutoUpdateLocked` check (`blocked: 'locked'`; never bypassed when `preserveUserSections` is true)
    * - `expectedRevision` optimistic concurrency (`blocked: 'revision_conflict'`)
-   * - user-edit protection (`blocked: 'user_edited'` when any existing section is user-owned and `!forceOverwriteUser`)
-   * - total length hard cap (4,000 chars for agent, 16,000 chars for user)
+   * - user-edit protection (`blocked: 'user_edited'` unless `preserveUserSections` or `forceOverwriteUser`)
+   * - total length hard cap (8,000 chars for agent, 16,000 chars for user) with explicit truncation reporting
    * - 5-revision history ring buffer
    */
   public async replaceBrief(
@@ -616,8 +700,9 @@ export class StageNoteStore {
       const existingLocked = loaded?.aiAutoUpdateLocked ?? false
       const existingHistory = loaded?.history ?? []
       const actor: StageNoteOwner = input.updatedBy === 'user' ? 'user' : 'agent'
+      const preserveUser = Boolean(input.preserveUserSections)
 
-      if (actor === 'agent' && existingLocked && !input.forceOverwriteUser) {
+      if (actor === 'agent' && existingLocked && (preserveUser || !input.forceOverwriteUser)) {
         return {
           ok: false,
           blocked: 'locked',
@@ -642,10 +727,10 @@ export class StageNoteStore {
         }
       }
 
-      const userOwnedKeys = (existing?.sections ?? [])
-        .filter((s) => existingOwners[s.key] === 'user')
-        .map((s) => s.key)
-      if (actor === 'agent' && !input.forceOverwriteUser && userOwnedKeys.length > 0) {
+      const existingSections = existing?.sections ?? []
+      const userOwnedSections = existingSections.filter((s) => existingOwners[s.key] === 'user')
+      const userOwnedKeys = userOwnedSections.map((s) => s.key)
+      if (actor === 'agent' && !preserveUser && !input.forceOverwriteUser && userOwnedKeys.length > 0) {
         return {
           ok: false,
           blocked: 'user_edited',
@@ -657,17 +742,83 @@ export class StageNoteStore {
       }
 
       const nowIso = new Date().toISOString()
-      const parsed = parseStageNoteMarkdown(input.markdown ?? '', existing?.sections ?? [], nowIso)
-      const { sections, markdown } = enforceNoteLimits(parsed, {
-        maxSectionChars:
-          actor === 'agent' ? STAGE_NOTE_AGENT_MAX_TOTAL_CHARS : STAGE_NOTE_MAX_SECTION_CHARS,
+      const parsed = parseStageNoteMarkdown(input.markdown ?? '', existingSections, nowIso)
+
+      let candidateSections: StageNoteSection[] = parsed
+      let candidateOwners: Record<string, StageNoteOwner> | undefined
+      const skippedUserSections: string[] = []
+      const preservedUserTitles: string[] = []
+
+      if (actor === 'agent' && preserveUser) {
+        for (const u of userOwnedSections) {
+          preservedUserTitles.push(u.title)
+        }
+
+        const userByKey = new Map<string, StageNoteSection>()
+        const userByNormKey = new Map<string, StageNoteSection>()
+        const userByTitleLower = new Map<string, StageNoteSection>()
+        for (const u of userOwnedSections) {
+          userByKey.set(u.key, u)
+          const normKey = normalizeSectionKey(u.key)
+          const normTitle = normalizeSectionKey(u.title)
+          if (!userByNormKey.has(normKey)) userByNormKey.set(normKey, u)
+          if (!userByNormKey.has(normTitle)) userByNormKey.set(normTitle, u)
+          const titleLower = u.title.trim().toLowerCase()
+          if (titleLower && !userByTitleLower.has(titleLower)) {
+            userByTitleLower.set(titleLower, u)
+          }
+        }
+
+        const findCollidingUserSection = (sec: StageNoteSection): StageNoteSection | undefined =>
+          userByKey.get(sec.key) ??
+          userByNormKey.get(normalizeSectionKey(sec.key)) ??
+          userByNormKey.get(normalizeSectionKey(sec.title)) ??
+          userByTitleLower.get(sec.title.trim().toLowerCase())
+
+        const incomingAgentSections: StageNoteSection[] = []
+        for (const inc of parsed) {
+          const collided = findCollidingUserSection(inc)
+          if (collided) {
+            if (!skippedUserSections.includes(collided.key)) {
+              skippedUserSections.push(collided.key)
+            }
+            continue
+          }
+          incomingAgentSections.push(inc)
+        }
+
+        const firstAgentIdx = existingSections.findIndex((s) => existingOwners[s.key] !== 'user')
+        const leadingUser: StageNoteSection[] = []
+        const trailingUser: StageNoteSection[] = []
+        for (let idx = 0; idx < existingSections.length; idx += 1) {
+          const sec = existingSections[idx]!
+          if (existingOwners[sec.key] !== 'user') continue
+          if (firstAgentIdx > 0 && idx < firstAgentIdx) {
+            leadingUser.push({ ...sec })
+          } else {
+            trailingUser.push({ ...sec })
+          }
+        }
+
+        candidateSections = [...leadingUser, ...incomingAgentSections, ...trailingUser]
+        const preservedKeySet = new Set(userOwnedKeys)
+        candidateOwners = {}
+        for (const sec of candidateSections) {
+          candidateOwners[sec.key] = preservedKeySet.has(sec.key) ? 'user' : 'agent'
+        }
+      }
+
+      const enforced = enforceNoteLimits(candidateSections, {
+        maxSectionChars: STAGE_NOTE_MAX_SECTION_CHARS,
         maxTotalChars:
-          actor === 'agent' ? STAGE_NOTE_AGENT_MAX_TOTAL_CHARS : STAGE_NOTE_MAX_TOTAL_CHARS
+          actor === 'agent' ? STAGE_NOTE_AGENT_MAX_TOTAL_CHARS : STAGE_NOTE_MAX_TOTAL_CHARS,
+        ...(candidateOwners ? { sectionOwners: candidateOwners } : {})
       })
+      const { sections, markdown, truncated, droppedSections, maxChars } = enforced
 
       const finalOwners: Record<string, StageNoteOwner> = {}
       for (const sec of sections) {
-        finalOwners[sec.key] = actor
+        finalOwners[sec.key] = candidateOwners?.[sec.key] ?? actor
       }
 
       if (existing && existing.markdown === markdown) {
@@ -676,15 +827,21 @@ export class StageNoteStore {
           note: existing,
           updatedSections: [],
           deletedSections: [],
-          skippedUserSections: []
+          skippedUserSections,
+          ...(preserveUser ? { preservedUserSections: preservedUserTitles } : {}),
+          truncated,
+          maxChars,
+          droppedSections
         }
       }
 
       const nextKeys = new Set(sections.map((s) => s.key))
-      const deletedSections = (existing?.sections ?? [])
+      const deletedSections = existingSections
         .map((s) => s.key)
         .filter((k) => !nextKeys.has(k))
-      const updatedSections = sections.map((s) => s.key)
+      const updatedSections = sections
+        .filter((s) => !preserveUser || finalOwners[s.key] !== 'user')
+        .map((s) => s.key)
 
       const nextHistory = pushHistory(existingHistory, existing, existingOwners)
       const revision = (existing?.revision ?? 0) + 1
@@ -741,7 +898,11 @@ export class StageNoteStore {
         note: snapshot,
         updatedSections,
         deletedSections,
-        skippedUserSections: []
+        skippedUserSections,
+        ...(preserveUser ? { preservedUserSections: preservedUserTitles } : {}),
+        truncated,
+        maxChars,
+        droppedSections
       }
     })
   }
@@ -858,13 +1019,13 @@ export class StageNoteStore {
         }
       }
 
-      const { sections, markdown } = enforceNoteLimits(nextSections, {
-        maxSectionChars:
-          actor === 'agent' ? STAGE_NOTE_AGENT_MAX_TOTAL_CHARS : STAGE_NOTE_MAX_SECTION_CHARS,
+      const enforced = enforceNoteLimits(nextSections, {
+        maxSectionChars: STAGE_NOTE_MAX_SECTION_CHARS,
         maxTotalChars:
           actor === 'agent' ? STAGE_NOTE_AGENT_MAX_TOTAL_CHARS : STAGE_NOTE_MAX_TOTAL_CHARS,
         sectionOwners: nextOwners
       })
+      const { sections, markdown, truncated, droppedSections, maxChars } = enforced
 
       const finalOwners = normalizeOwnersMap(sections, nextOwners, actor)
 
@@ -874,7 +1035,10 @@ export class StageNoteStore {
           note: existing,
           updatedSections: [],
           deletedSections: [],
-          skippedUserSections
+          skippedUserSections,
+          truncated,
+          maxChars,
+          droppedSections
         }
       }
 
@@ -933,7 +1097,10 @@ export class StageNoteStore {
         note: snapshot,
         updatedSections,
         deletedSections,
-        skippedUserSections
+        skippedUserSections,
+        truncated,
+        maxChars,
+        droppedSections
       }
     })
   }

@@ -36,7 +36,6 @@ import {
 } from 'lucide-react'
 import {
   getStageAssigneeIds,
-  getUnfinishedDependencies,
   isStageAssignedToUser,
   orderStages,
   resolveHandoffKind,
@@ -732,21 +731,16 @@ export function RequirementBoardView({
       const myStages = open ? perspective.myStages : []
       const review = open ? getReviewRequests(req, currentUserId)[0] : null
       const notification = open ? perspective.pendingChangeNotifications[0] : null
-      const ready = myStages.find((s) =>
-        s.status === 'pending' && getUnfinishedDependencies(req.stages, s.id).length === 0
-      )
+      const ready = myStages.find((s) => s.status === 'pending')
       const working = myStages.find((s) => s.status === 'active')
       const myBlock = myStages.find((s) => s.status === 'blocked')
       const blockedStage = myBlock ?? orderStages(req.stages).find((s) => s.status === 'blocked')
-      const awaiting = myStages.find((s) =>
-        s.status === 'pending' && getUnfinishedDependencies(req.stages, s.id).length > 0
-      )
       const waitingForReply = open && req.latestHandoffs.some((h) =>
         (h.confirmedByUserId === currentUserId && (h.dispatchStatus === 'pending' || h.dispatchStatus === 'in_progress')) ||
         (h.dispatchStatus === 'awaiting_review' && myStages.some((s) => s.id === h.toStageId))
       )
       const needsAction = Boolean(review || notification || ready || myBlock)
-      const waiting = !needsAction && !working && Boolean(awaiting || waitingForReply)
+      const waiting = !needsAction && !working && waitingForReply
       const isMine = perspective.isAssignedToMe || needsAction || waiting ||
         Boolean(currentUserId && req.ownerUserId === currentUserId)
       const nextStageId = open ? review?.fromStageId ?? perspective.primaryStage?.id : undefined
@@ -1635,13 +1629,15 @@ export function RequirementBoardView({
     const stageTone = isHighlightedMember && stage.status === 'pending'
       ? REQ_TONE_STYLES.warning
       : REQ_TONE_STYLES[getStageStatusTone(stage.status)]
-    const dependencies = req.stages.filter((s) => stage.dependsOnStageIds?.includes(s.id))
-    const waitingFor = getUnfinishedDependencies(req.stages, stage.id)
+    const dependencies = req.stages.filter((s) => stage.dependsOnStageIds?.includes(s.id) && s.status !== 'skipped')
+    const doneDependencies = dependencies.filter((s) => s.status === 'done').length
     const tooltipParts = [
       stage.name,
-      waitingFor.length
-        ? t('req.workbench.waitingFor', { name: waitingFor.map((s) => s.name).join(', ') })
-        : dependencies.length ? t('req.inspector.upstreamAllReady') : null,
+      dependencies.length > 0
+        ? doneDependencies === dependencies.length
+          ? t('req.inspector.upstreamAllReady')
+          : t('req.inspector.upstreamProgress', { done: doneDependencies, total: dependencies.length })
+        : null,
       assigneeNames.length > 0 ? assigneeNames.join(', ') : t('req.board.unassigned'),
       stage.status === 'blocked' && stage.blockedReason ? stage.blockedReason : null
     ].filter(Boolean)

@@ -180,22 +180,16 @@ function StageDependencies({
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const zh = locale === 'zh-CN'
   const selected = previous.filter((item) => stage.dependsOnKeys.includes(item.localKey))
-  const editable = stage.status === 'pending'
-  const waiting = selected.filter((item) => item.status !== 'done' && item.status !== 'skipped')
   const names = selected.map((item) => item.name).join(zh ? '、' : ', ')
   const label = selected.length === 0
-    ? (zh ? '设置前置' : 'Add prerequisites')
-    : showProgress && waiting.length > 0
-      ? t('req.workbench.waitingFor', { name: waiting.map((item) => item.name).join(zh ? '、' : ', ') })
-      : (zh ? '前置 · ' : 'After ') + names
+    ? (zh ? '关联上游' : 'Link upstream')
+    : (zh ? '上游 · ' : 'After ') + names
 
-  if (!editable && selected.length === 0) return <></>
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
-        disabled={!editable}
         title={names || label}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -203,10 +197,10 @@ function StageDependencies({
       >
         <GitMerge strokeWidth={1.5} className="size-3 shrink-0" />
         <span className="truncate">{label}</span>
-        {editable && <ChevronDown strokeWidth={1.5} className="size-2.5 shrink-0 opacity-60" />}
+        <ChevronDown strokeWidth={1.5} className="size-2.5 shrink-0 opacity-60" />
       </button>
       <PortalPopover
-        open={open && editable}
+        open={open}
         onClose={() => setOpen(false)}
         anchorRef={triggerRef}
         side="bottom"
@@ -216,8 +210,8 @@ function StageDependencies({
       >
         <div className="px-2 py-1.5 text-micro leading-relaxed text-[var(--ink-muted)]">
           {zh
-            ? '勾选的阶段全部完成或跳过后，才能开始本阶段。留空可并行。'
-            : 'This stage can start once all selected stages are done or skipped. Leave empty for parallel work.'}
+            ? '标记上游关联阶段（仅用于默认交接路由与进度参考，不会阻塞本阶段随时开始处理）。'
+            : 'Link upstream stages for default handoff routing and progress reference. Never blocks starting this stage early.'}
         </div>
         {previous.map((item, index) => {
           const checked = stage.dependsOnKeys.includes(item.localKey)

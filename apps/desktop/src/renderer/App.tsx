@@ -131,7 +131,6 @@ import {
   isStageAssignedToUser,
   orderStages,
   resolveHandoffKind,
-  getUnfinishedDependencies,
   type KnowledgeCatalog,
   type RequirementSyncResponse,
   type SprintDepartment,
@@ -1651,6 +1650,7 @@ function DesktopShell(): React.JSX.Element {
     []
   )
   const [rematchInput, setRematchInput] = useState<RecommendSessionProjectInput | null>(null)
+  const pendingContinuedStageContextRef = useRef<Map<string, string>>(new Map())
   const [newSessionModalState, setNewSessionModalState] = useState<{
     open: boolean
     requirement: Requirement | null
@@ -1658,6 +1658,7 @@ function DesktopShell(): React.JSX.Element {
     initialProjectId?: string | null
     initialTitle?: string | null
     initialPrompt?: string | null
+    initialSystemContext?: string | null
     beforeCreate?: () => Promise<void>
   }>({
     open: false,
@@ -2590,7 +2591,6 @@ function DesktopShell(): React.JSX.Element {
       const myUid = authStateRef.current?.user?.id
       if (!opts?.onDemand) {
         if (!isStageAssignedToUser(stage, myUid)) return null
-        if (getUnfinishedDependencies(req.stages, stage.id).length) return null
       }
       // Existing tabs with an already-bound project/workspace must not be disturbed.
       // Unbound sessions (projectId === null && !workspacePath) DO remain eligible for auto-match!
@@ -4550,6 +4550,7 @@ function DesktopShell(): React.JSX.Element {
       initialProjectId?: string | null
       initialTitle?: string | null
       initialPrompt?: string | null
+      initialSystemContext?: string | null
       beforeCreate?: () => Promise<void>
     }) => {
       setNewSessionModalState(current => current.open ? current : {
@@ -4559,6 +4560,7 @@ function DesktopShell(): React.JSX.Element {
         initialProjectId: opts?.initialProjectId ?? null,
         initialTitle: opts?.initialTitle ?? null,
         initialPrompt: opts?.initialPrompt ?? null,
+        initialSystemContext: opts?.initialSystemContext ?? null,
         beforeCreate: opts?.beforeCreate
       })
     },
@@ -4586,8 +4588,22 @@ function DesktopShell(): React.JSX.Element {
 
   const handleConfirmNewSessionModal = useCallback(
     async (payload: NewSessionModalSubmitPayload) => {
+      const continuedStageKey =
+        payload.requirementId && payload.requirementStageId
+          ? `${payload.requirementId}:${payload.requirementStageId}`
+          : null
+      const queuedContinuedContext = continuedStageKey
+        ? (pendingContinuedStageContextRef.current.get(continuedStageKey) ?? null)
+        : null
+      const modalContextMatchesTarget =
+        Boolean(newSessionModalState.initialSystemContext) &&
+        (payload.requirementId ?? null) === (newSessionModalState.requirement?.id ?? null) &&
+        (payload.requirementStageId ?? null) === (newSessionModalState.initialStageId ?? null)
+      const resolvedInitialSystemContext =
+        (modalContextMatchesTarget ? newSessionModalState.initialSystemContext : null) ??
+        queuedContinuedContext
       const reuseEmpty = payload.titleSource === 'default' && !payload.initialPrompt?.trim() &&
-        !newSessionModalState.beforeCreate
+        !newSessionModalState.beforeCreate && !resolvedInitialSystemContext
       const selectedProj = payload.projectId
         ? projectsRef.current.find((p) => p.id === payload.projectId) ?? null
         : null
@@ -4630,12 +4646,16 @@ function DesktopShell(): React.JSX.Element {
           title: payload.title || null,
           titleSource: payload.titleSource,
           requirementContextEnabled: true,
+          initialSystemContext: resolvedInitialSystemContext ?? null,
           initialPrompt: payload.initialPrompt ?? null,
           tabOrder: existingCount
         })
 
         if (!res.ok || !res.session) {
           throw new Error(res.error || t('session.newModal.createFailed'))
+        }
+        if (continuedStageKey) {
+          pendingContinuedStageContextRef.current.delete(continuedStageKey)
         }
         let createdSession = res.session
         if (res.initialSendResult && !res.initialSendResult.ok) {
@@ -4701,6 +4721,9 @@ function DesktopShell(): React.JSX.Element {
       activeRequirement,
       activeRequirementStage,
       newSessionModalState.beforeCreate,
+      newSessionModalState.initialSystemContext,
+      newSessionModalState.requirement?.id,
+      newSessionModalState.initialStageId,
       fetchAndApplyStageContext,
       toast,
       reqGroupContextByReqId,
@@ -5766,6 +5789,7 @@ function DesktopShell(): React.JSX.Element {
           role: child.subagentMeta?.role ?? null,
           title: child.title,
           model: child.modelId ?? undefined,
+          reasoningEffort: child.reasoningEffort ?? null,
           workspacePath: child.workspacePath,
           worktreeBranch: child.worktreeBranch ?? null,
           status:
@@ -5979,6 +6003,15 @@ function DesktopShell(): React.JSX.Element {
     const tab = target ?? previous ?? (from && tabs.find((s) => s.id === sourceId &&
       s.requirementStageId === from.id && !s.groupSessionId && s.peerTask?.kind !== 'review'))
 
+    const continuedContext = from
+      ? [
+          `[${req.code}] ${from.name} → ${stage.name} (stage_id="${stage.id}")`,
+          note?.ok ? note.note?.markdown?.trim() : null
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+      : null
+
     if (tab) {
       const continuing = from && tab.requirementStageId === from.id
       const full = continuing
@@ -5993,12 +6026,9 @@ function DesktopShell(): React.JSX.Element {
         setSessions(prev => prev.map(s => s.id === tab.id
           ? { ...s, requirementStageId: stage.id, updatedAt: full.updatedAt } : s))
       }
-      if (from) {
-        const context = [
-          `[${req.code}] ${from.name} → ${stage.name} (stage_id="${stage.id}")`,
-          note?.ok ? note.note?.markdown?.trim() : null
-        ].filter(Boolean).join('\n\n')
-        await window.tboat.agent.setSessionContext(full.id, context)
+      pendingContinuedStageContextRef.current.delete(`${req.id}:${stage.id}`)
+      if (continuedContext) {
+        await window.tboat.agent.setSessionContext(full.id, continuedContext)
       }
       if (stageFocusSeqRef.current !== request) return
       lastSessionByStage.current.set(stage.id, full.id)
@@ -6017,8 +6047,11 @@ function DesktopShell(): React.JSX.Element {
         initialStageId: stage.id,
         initialTitle: stage.name,
         initialProjectId: binding?.localProjectId,
-        initialPrompt: opts.draft
+        initialPrompt: opts.draft,
+        initialSystemContext: continuedContext
       })
+    } else if (continuedContext) {
+      pendingContinuedStageContextRef.current.set(`${req.id}:${stage.id}`, continuedContext)
     }
   }, [
     setActiveRequirementTarget, refreshSessions, fetchAndApplyStageContext, selectSessionContext,
@@ -6454,8 +6487,18 @@ function DesktopShell(): React.JSX.Element {
         if (!res.ok) {
           toast.push({
             kind: 'error',
-            title: t('req.stageNote.compactFailed'),
+            title:
+              res.blocked === 'locked'
+                ? t('req.stageNote.badgeLocked')
+                : t('req.stageNote.compactFailed'),
             description: res.error || ''
+          })
+        } else if (res.preservedUserSections?.length) {
+          const zh = getLocale().startsWith('zh')
+          toast.push({
+            kind: 'info',
+            title: zh ? '已保留手动编辑章节' : 'Manual sections preserved',
+            description: res.preservedUserSections.join('、')
           })
         }
         return res
@@ -6611,8 +6654,7 @@ function DesktopShell(): React.JSX.Element {
           const targets = new Set(delivered.map((h) => h.toStageId))
           const next = stages.find((s) =>
             targets.has(s.id) && isStageAssignedToUser(s, authStateRef.current?.user?.id) &&
-            (s.status === 'pending' || s.status === 'active') &&
-            !getUnfinishedDependencies(stages, s.id).length
+            (s.status === 'pending' || s.status === 'active')
           )
           if (activeRequirementStageIdRef.current === handoffStage.id) {
             if (next) void focusStageWorkspace(res.requirement, next)
@@ -7234,8 +7276,7 @@ function DesktopShell(): React.JSX.Element {
               `/api/v1/requirements/${encodeURIComponent(notif.requirementId)}/stages/${encodeURIComponent(notif.stageId)}/context`
             )
               .then((ctx) => {
-                if (!ctx?.requirement || !ctx?.stage ||
-                    getUnfinishedDependencies(ctx.requirement.stages, ctx.stage.id).length) return
+                if (!ctx?.requirement || !ctx?.stage) return
                 const extras = buildMatcherStageExtras(ctx.requirement, ctx.stage, ctx.upstreamHandoffs ?? [])
                 return runAutoMatchForStage(ctx.requirement, ctx.stage, {
                   upstreamHandoffMarkdown: extras.upstreamHandoffMarkdown,
@@ -8967,6 +9008,8 @@ function DesktopShell(): React.JSX.Element {
                   subagentEntries={subagentEntries}
                   subagentSessionsById={subagentSessionsById}
                   selectedSubagent={selectedSubagent}
+                  subagentParentSession={inspectorSession}
+                  modelCatalog={modelCatalog}
                   subagentHistoryTime={subagentMessage !== latestMessage ? subagentMessage?.createdAt : undefined}
                   subagentParentTurnLive={subagentParentTurnLive}
                   onReturnToLatest={() => setSubagentSelection(null)}

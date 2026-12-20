@@ -5,7 +5,6 @@ import {
   getStageAssigneeIds,
   isStageAssignedToUser,
   isHandoffForStage,
-  getUnfinishedDependencies,
   orderStages,
   type DerivedRequirementStatus,
   type Locale,
@@ -588,10 +587,6 @@ export async function syncRequirementStages(
     if (existing) {
       const changed = previous.length !== dependsOnStageIds.length ||
         previous.some((id) => !dependsOnStageIds.includes(id));
-      if (changed && existing.status !== 'pending') {
-        throw new AppError(409, 'stage_in_progress', tLocale(locale,
-          'Only pending stages can change dependencies', '只有待开始的阶段可以调整前置条件'));
-      }
       if (changed) dependencyChanges.push(name);
       const prevAssigneeIds = getStageAssigneeIds(existing);
       const nextAssigneeIds = resolveStageInputAssigneeIds(item, existing);
@@ -685,11 +680,6 @@ export async function syncRequirementStages(
   // Removed stages: close their dangling pending change notifications & workflow cards first,
   // otherwise they would stay "pending" forever with stage_id = NULL.
   const orderedResult = orderStages(resultingRows);
-  if (!existingRows.length && orderedResult.some((s) =>
-    (s.status === 'active' || s.status === 'done') && getUnfinishedDependencies(orderedResult, s.id).length)) {
-    throw new AppError(409, 'stage_dependencies_pending', tLocale(locale,
-      'Finish prerequisite stages first', '请先完成前置阶段'));
-  }
 
   // Ensure group chat exists and sync members (creator + owner + stage assignees)
   const { groupSessionId } = await ensureRequirementGroupSessionTx(tx, effects, {
@@ -878,8 +868,6 @@ export function renderRequirementContextMarkdown(params: {
   lines.push(`- **Status**: ${requirement.boardStatus}`);
   lines.push(`- **Priority**: ${requirement.priority}`);
 
-  const waiting = getUnfinishedDependencies(requirement.stages, stage.id);
-  if (waiting.length) lines.push(`- **Waiting for**: ${waiting.map((s) => s.name).join(', ')}`);
   if (stage.blockedReason) lines.push(`- **Blocked**: ${stage.blockedReason}`);
   if (stage.handoffPromptHint) {
     lines.push(`- **Handoff Focus**: ${stage.handoffPromptHint}`);

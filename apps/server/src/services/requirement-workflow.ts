@@ -14,7 +14,6 @@ import {
   findDefaultCompletionTargets,
   getOpenStageRequests,
   getSelfContinuation,
-  getUnfinishedDependencies,
   isHandoffForStage,
   type ReviewReworkRequest,
   findDefaultContractChangeTargets,
@@ -173,17 +172,6 @@ async function assertOrAnnotateStageOwnershipTx(
   return { actedOnBehalfOf, behalfSuffix };
 }
 
-function assertStageReady(
-  stages: readonly RequirementStageRow[], stage: RequirementStageRow, locale: Locale,
-): void {
-  const waiting = getUnfinishedDependencies(stages, stage.id);
-  if (!waiting.length) return;
-  const names = waiting.map((s) => s.name).join(', ');
-  throw new AppError(409, 'stage_dependencies_pending', tLocale(locale,
-    `Finish these prerequisite stages first: ${names}`, `请先完成前置阶段「${names}」`),
-    { stageIds: waiting.map((s) => s.id) });
-}
-
 function assertTransition(
   command: StageCommand,
   stage: RequirementStageRow,
@@ -307,7 +295,6 @@ export async function transitionStage(
     const previousStatus = stage.status;
     const previousBoardStatus = reqRow.boardStatus;
     const transition = assertTransition(command, stage, locale);
-    if (transition.changed && transition.to === 'active') assertStageReady(stages, stage, locale);
     const now = new Date();
 
     const stageMutated = await setStageStatus(tx, stage, transition, now, actor.userId, {
@@ -778,7 +765,6 @@ export async function setStageStatusDirect(
     });
     const previousStatus = stage.status;
     const previousBoardStatus = reqRow.boardStatus;
-    if (status === 'active' || status === 'done') assertStageReady(stages, stage, locale);
     const nextBlockedReason = status === 'blocked' ? trimmedReason : null;
     if (
       previousStatus === status &&
@@ -997,7 +983,6 @@ export async function submitStageHandoff(
     const transition = assertTransition(
       isCollaborationDispatch ? 'push_change' : 'complete', fromStage, locale,
     );
-    if (!isCollaborationDispatch || transition.changed) assertStageReady(stages, fromStage, locale);
 
     const requestedIds = Array.from(new Set([
       ...(body.toStageId ? [body.toStageId] : []), ...(body.toStageIds ?? []),
@@ -1119,7 +1104,6 @@ export async function submitStageHandoff(
 
     await setStageStatus(tx, fromStage, transition, now, actor.userId);
     if (continuation) {
-      assertStageReady(stages, continuation, locale);
       await setStageStatus(tx, continuation, assertTransition('start', continuation, locale), now, actor.userId);
     }
     const { groupSessionId } = await ensureRequirementGroupSessionTx(tx, fx, {
@@ -1274,7 +1258,6 @@ export async function submitStageHandoff(
     for (const { target, recipientUserId, notifId, handoffId } of notifTargets) {
       const isSelfHandoff = recipientUserId === actor.userId;
       const needsReview = replies.some((h) => h.handoffKind === 'rework' && h.fromStageId === target.id);
-      const waiting = getUnfinishedDependencies(stages, target.id);
       await fx.notify({
         id: notifId,
         teamId: reqRow.teamId,
@@ -1299,9 +1282,6 @@ export async function submitStageHandoff(
           : needsReview ? tLocale(locale,
               `[${reqRow.code}] Review the fix from "${fromStage.name}"`,
               `[${reqRow.code}] 「${fromStage.name}」已提交修复，请复验`)
-          : waiting.length ? tLocale(locale,
-              `[${reqRow.code}] "${target.name}" is waiting for ${waiting.map((s) => s.name).join(', ')}`,
-              `[${reqRow.code}] 「${target.name}」已收到交付，仍需等待${waiting.map((s) => s.name).join('、')}`)
           : tLocale(
               locale,
               `[${reqRow.code}] Handoff ready for "${target.name}" from "${fromStage.name}"`,
@@ -1767,7 +1747,6 @@ export async function dispatchStageTasks(
       actor,
     });
     const transition = assertTransition('push_change', fromStage, locale);
-    if (transition.changed) assertStageReady(stages, fromStage, locale);
 
     // Validate all targets up front
     const validatedItems: Array<{
@@ -1975,7 +1954,6 @@ export async function resolveChangeNotification(
       if (action === 'apply' && target) {
         await assertOrAnnotateStageOwnershipTx(tx, { reqRow, stage: target, actor });
         const transition = assertTransition('apply_change', target, locale);
-        if (transition.changed) assertStageReady(stages, target, locale);
         await setStageStatus(tx, target, transition, now, actor.userId);
       }
       const stageChanged = (target?.status ?? null) !== previousStageStatus;
@@ -2280,7 +2258,6 @@ export async function resolveGroupCardAction(
       await assertOrAnnotateStageOwnershipTx(tx, { reqRow, stage: target, actor });
       if (action === 'apply') {
         const transition = assertTransition('apply_change', target, locale);
-        if (transition.changed) assertStageReady(stages, target, locale);
         await setStageStatus(tx, target, transition, now, actor.userId);
       }
     }

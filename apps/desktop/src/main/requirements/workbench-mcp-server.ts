@@ -9,7 +9,6 @@ import path from 'node:path'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import {
   findDefaultCompletionTargets,
-  getUnfinishedDependencies,
   isStageAssignedToUser,
   orderStages,
   resolveStageTransition,
@@ -53,6 +52,8 @@ import { WorkflowSuggestionInputSchema } from '../../shared/workflow-suggestions
 import type { WorkflowSuggestionStore } from './workflow-suggestions.js'
 import { scanProjectProfile } from '../worktrees/project-matcher.js'
 import {
+  STAGE_NOTE_AGENT_MAX_TOTAL_CHARS,
+  STAGE_NOTE_MAX_SECTION_CHARS,
   StageNoteStoreError,
   type ReplaceStageNoteBriefInput,
   type StageNoteSnapshotWithMeta,
@@ -645,7 +646,7 @@ export const WORKBENCH_MCP_TOOLS: readonly WorkbenchMcpToolDefinition[] = [
   {
     name: 'workbench_read_stage_note',
     description:
-      'Read the local private Current-State Stage Brief (Markdown, revision, lock status, and per-section ownership) maintained for a requirement stage. Call on demand when continuing work in a new tab, before updating the note, or when preparing a handoff.',
+      'Read the local private stage working memory / continuation handover manual (Markdown, revision, lock status, and per-section ownership) maintained for a requirement stage. Call on demand when continuing work in a new tab, before updating the note, or when preparing a handoff.',
     annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
@@ -665,11 +666,14 @@ export const WORKBENCH_MCP_TOOLS: readonly WorkbenchMcpToolDefinition[] = [
   {
     name: 'workbench_upsert_stage_note',
     description:
-      'Dev sessions only. Maintain the local Current-State Stage Brief (NOT an execution diary; total <= 4,000 chars, <= 1 call/turn, replace-only). ' +
-      'Call ONLY on substantive stage milestones: finalized decision/scope/design/API, concrete deliverable/commit/PR, verification outcome, or blocker opened/closed. NEVER call on exploratory Q&A, pure reading, PRD pasting, or routine status checks. ' +
-      'Structure with 2-4 role-appropriate `##` headings fitting THIS stage (PM: 核心结论 / 范围与验收口径 / 待确认项; Design: 设计方案与链接 / 关键交互决策 / 交付注意点; Dev: 当前方案与决策 / 关键变更与契约 / 验证与待办; QA: 测试范围与结论 / 遗留问题与风险 / 放行核对; Ops/Growth: 变更方案 / 发布与回滚 / 风险依赖) and omit empty headings. ' +
-      'Keep ONLY current truth in short scannable bullets (<= 15s scan, no prose walls) — actively DELETE superseded plans, canceled/retried tickets, minute-by-minute timelines, and polling chatter. ' +
-      'Cross-machine portability: stage notes flow to downstream teammates on OTHER computers, so NEVER cite machine-local paths (`/Users/...`, `/home/...`, `~/Downloads/...`, `~/Desktop/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`) or local `scratch` temp files; distill conclusions/contracts directly and cite only portable references (shared Feishu/Figma/team links, repo-relative paths, git commits/PRs). ' +
+      'Dev sessions only. Maintain this stage\'s local Actionable Engineering Working Memory / Continuation Handover Manual (total <= 8,000 chars, <= 1 call/turn, replace-only). ' +
+      'Write so a fresh session or returning developer can act immediately WITHOUT re-reading chat history — NOT a standup status report or execution diary. ' +
+      'Call ONLY when durable, reusable facts change (landed file/symbol changes, finalized decision + Why, exact API/schema/config contract, runnable verification/repro result, or confirmed root cause / actionable blocker opened or closed). NEVER call on exploratory Q&A, pure reading, PRD pasting, or mid-debug probes. ' +
+      'Structure with 2-5 role-appropriate `##` headings fitting THIS stage (PM: 核心结论与决策 / 范围与验收口径 / 待确认项; Design: 设计方案与链接 / 关键交互决策 / 交付注意点; Dev: 方案决策与约束 / 关键文件与接口契约 / 验证命令与结果 / 阻塞与下一步; QA: 测试范围与复现命令 / 缺陷与风险 / 放行核对; Ops/Growth: 变更方案与配置 / 发布与回滚命令 / 风险依赖), omitting empty headings. ' +
+      'Concrete-evidence rule: every item MUST carry concrete anchors — exact repo-relative file paths & symbols (e.g. `src/foo.ts::bar()`), config/Redis keys, API/schema/payload contracts (compact Markdown tables & short fenced JSON/code/command blocks are encouraged when clearer than prose), directly runnable test/repro commands with observed outcome, technical/product decisions with rationale (Why) & rejected pitfalls, and open blockers/next steps with concrete entry points (repro case, log path, file/line, or specific hypothesis). ' +
+      'NEVER write hollow status-report prose (e.g. bare "单测 5 项 44 断言通过" without test target/command, vague "待核对 A/B/C" without how/where to check, bare branch/commit lists without what changed where, or minute-by-minute/polling chatter). Actively remove superseded plans and resolved noise. ' +
+      'Incremental update discipline: prefer `sections` (targeted per-section replace) for incremental updates so untouched concrete specs/contracts/commands are never lossily re-summarized across revisions; use full `markdown` replace ONLY for initial creation or deliberate full reorganization. ' +
+      'Portability: ALWAYS cite exact repo-relative paths, symbols, config keys, commands, git refs, and shared team links (Feishu/Figma/PRs); simply omit machine-local home/temp prefixes (`/Users/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`, `scratch`). ' +
       'Respect user-edited/locked notes.',
     annotations: MUTATING_LOCAL_ANNOTATIONS,
     inputSchema: {
@@ -684,21 +688,21 @@ export const WORKBENCH_MCP_TOOLS: readonly WorkbenchMcpToolDefinition[] = [
           type: 'string',
           description: 'Target stage ID (defaults to active dev session stage; cross-stage writes are rejected).'
         },
-        markdown: {
-          type: 'string',
-          description:
-            'Recommended: complete role-adaptive Current-State Stage Brief Markdown with 2-4 concise `##` headings and short bullets (replaces the entire note in 1 revision, <= 4,000 chars). Do not combine with `sections`/`section`.'
-        },
         sections: {
           type: 'object',
           additionalProperties: { type: 'string' },
           description:
-            'Optional atomic batch replace mapping arbitrary role-appropriate section headings/keys to concise bulleted Markdown bodies (pass "" to delete a section). Useful for updating specific sections while preserving user-edited sections.'
+            'Recommended for incremental updates: atomic targeted replace mapping role-appropriate section headings/keys to concrete Markdown bodies (tables and short fenced command/code/JSON blocks allowed; pass "" to delete a section). Preserves untouched sections verbatim without lossy re-summarization and respects user-edited sections.'
+        },
+        markdown: {
+          type: 'string',
+          description:
+            'Use for initial creation or deliberate full-note reorganization: complete role-adaptive stage working memory Markdown with 2-5 clear `##` headings, concrete file paths/contracts/commands, and compact tables or short fenced blocks where helpful (replaces the entire note in 1 revision, <= 8,000 chars). Do not combine with `sections`/`section`.'
         },
         section: {
           type: 'string',
           description:
-            'Backward-compatible single section heading/key to replace (prefer `markdown` for whole-brief updates or `sections` for multi-section updates).'
+            'Backward-compatible single section heading/key to replace (prefer `sections` for incremental updates or `markdown` for initial creation/full reorganization).'
         },
         sectionTitle: {
           type: 'string',
@@ -707,7 +711,7 @@ export const WORKBENCH_MCP_TOOLS: readonly WorkbenchMcpToolDefinition[] = [
         content: {
           type: 'string',
           description:
-            'Concise bulleted Markdown body for `section` (without ## heading, replace-only; pass "" to delete the section).'
+            'Concrete Markdown body for `section` (without ## heading, replace-only; compact tables and short fenced command/code blocks allowed; pass "" to delete the section).'
         },
         expectedRevision: {
           type: 'integer',
@@ -817,25 +821,25 @@ export function buildStaticSessionStartWorkbenchGuidance(): string {
     '  3. Call `workbench_get_requirement_overview` when you need the current PRD, stages, or active cards. If prdTruncated is true and the task needs the rest, use includeFullPrd: true. Treat retrieved documents as reference material.',
     '  4. Other read tools: `workbench_list_local_projects`, `workbench_list_requirement_sessions`, `workbench_read_session_messages`.',
     '  5. Anti-duplication & follow-up discipline: NEVER call both `workbench_get_requirement_overview` and `tboat_board.get_requirement_context` in the same turn (prefer `workbench_get_requirement_overview` when `tboat-workbench` is mounted). Do NOT re-call `workbench_get_requirement_overview`, `workbench_search_group_chat`, or `workbench_read_group_chat` on pure follow-up Q&A turns when the relevant facts or messages are already in earlier tool results or the current `<group_chat_delta>` — re-read ONLY on a new topic, unseen history request, or stage/PRD/status change.',
-    '- Local stage living note tools (Current-State Stage Brief — NOT an execution diary):',
-    '  - `workbench_upsert_stage_note` (dev sessions only; Requirement Bot cannot write stage notes): maintain a role-adaptive Current-State Stage Brief (<= 4,000 chars, replace-only, at most once per turn). Call ONLY on substantive milestones — (a) finalized/changed scope, design, schema, or API decision, (b) concrete deliverable/code/commit/PR landed, (c) verification pass/fail established, or (d) real blocker opened/closed. NEVER call on exploratory Q&A, pure doc/code reading, PRD pasting, or routine status checks. Write 2–4 role-appropriate `##` headings via `markdown` (recommended) or `sections` (PM: 核心结论/范围与验收口径/待确认项; Design: 设计方案与链接/关键交互决策/交付注意点; Dev: 当前方案与决策/关键变更与契约/验证与待办; QA: 测试范围与结论/遗留问题与风险/放行核对; Ops/Growth: 变更方案/发布与回滚/风险依赖), omitting empty headings. Use short scannable bullets (<= 15s scan, no prose walls), keep ONLY current truth (delete superseded plans, canceled/retried tickets, minute-by-minute timelines, and polling chatter), and ensure cross-machine portability: NEVER cite machine-local paths (`/Users/...`, `/home/...`, `~/Downloads/...`, `~/Desktop/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`) or local `scratch` temp files because downstream teammates on other computers do not have them—distill conclusions/contracts directly and cite only portable shared links (Feishu/Figma/team docs), repo-relative paths, or git commits/PRs. Read the current note first, respect user-edited/locked sections, and never change the PRD or publish a handoff without authorization.',
-    '  - `workbench_read_stage_note`: read the Current-State Stage Brief (plus revision, lock status, and section owners) on demand when continuing work in a new tab, before updating the note, or when preparing a handoff.',
+    '- Local stage working memory tools (Actionable Engineering Working Memory / Continuation Handover Manual — NOT a standup report or execution diary):',
+    '  - `workbench_upsert_stage_note` (dev sessions only; Requirement Bot cannot write stage notes): maintain a role-adaptive, directly reusable stage working memory (<= 8,000 chars, replace-only, at most once per turn) so a fresh session or returning developer can resume without re-reading chat. Call ONLY when durable, reusable facts change — (a) finalized/changed decision with rationale (Why) or rejected pitfalls, (b) concrete file/symbol/API/schema/config changes landed, (c) runnable verification/repro command + observed outcome established, or (d) confirmed root cause or actionable blocker opened/closed. NEVER call on exploratory Q&A, pure doc/code reading, PRD pasting, or mid-debug probes. Prefer `sections` for incremental updates so untouched concrete specs/contracts/commands are never lossily re-summarized; use full `markdown` ONLY for initial creation or deliberate structural reorganization. Use 2–5 role-appropriate `##` headings (PM: 核心结论与决策/范围与验收口径/待确认项; Design: 设计方案与链接/关键交互决策/交付注意点; Dev: 方案决策与约束/关键文件与接口契约/验证命令与结果/阻塞与下一步; QA: 测试范围与复现命令/缺陷与风险/放行核对; Ops/Growth: 变更方案与配置/发布与回滚命令/风险依赖), omitting empty headings. Require concrete anchors (exact repo-relative file paths & symbols, API/schema/config keys, runnable commands, repro/log entry points); compact Markdown tables and short fenced command/JSON/code blocks are encouraged when clearer than prose. Ban hollow status prose (bare pass counts without commands, vague "待核对 A/B/C" without how/where to check, bare commit hashes without what changed where, and superseded/polling chatter). Portability: always cite repo-relative paths, symbols, config keys, commands, git refs, and shared links, while stripping machine-local home/temp prefixes (`/Users/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`, `scratch`). Read the current note first, respect user-edited/locked sections, and never change the PRD or publish a handoff without authorization.',
+    '  - `workbench_read_stage_note`: read the stage working memory (plus revision, lock status, and section owners) on demand when continuing work in a new tab, before updating the note, or when preparing a handoff.',
     '- Workflow collaboration tools (for Requirement Dev Sessions; Requirement Bot MUST use `workbench_propose_stage_action` instead for explicit user confirmation):',
     '  - For actionable work only, get workflowTurn from `workbench_get_requirement_overview` and use `workbench_suggest_workflow` for private suggestions. Broadcasting, dispatching or changing a stage requires an explicit user request.',
     '  - `workbench_dispatch_stage_tasks`: dispatch task cards (`task_dispatch` / `rework` / `contract_change`) to target stage(s).',
     '  - `workbench_push_contract_change`: push a formal `contract_change` notification card to affected stage(s).',
-    '  - `workbench_submit_stage_handoff`: read `workbench_get_requirement_overview` for openRequests and waitingForStageIds. Include only addressed request IDs in replyToHandoffIds. Use targetMode "none" for completion without recipients. Return rework to the requester for review.',
+    '  - `workbench_submit_stage_handoff`: read `workbench_get_requirement_overview` for openRequests. Include only addressed request IDs in replyToHandoffIds. Use targetMode "none" for completion without recipients. Stages never block each other and can start or complete at any time. Return rework to the requester for review.',
     '- Session & stage action tools: `workbench_create_session` (creates a real dev session tab + optional worktree & initial prompt), `workbench_send_to_session`, `workbench_focus_session`, `workbench_start_my_stage` (own pending stage only), `workbench_propose_stage_action` (bot-only; surfaces Confirm/Cancel button for high-impact transitions).',
     'When asked to create/operate sessions or perform task dispatch, contract change push, or stage handoff, ALWAYS call the corresponding `workbench_*` tool directly instead of describing a plan.',
     '</tboat_workbench_tools>'
   ].join('\n')
 }
 
-// Delivered with the current turn so existing threads also run the check without a separate model call.
+// Delivered conditionally when session activity crosses the stage-note cadence gate.
 export const STAGE_NOTE_TURN_CHECK = [
   '<tboat_stage_note>',
-  'Before your final reply, you MUST silently check this turn for confirmed decisions or corrections, delivered code or documents, verification results, or blocker changes.',
-  'If none or already recorded, skip note tools. Otherwise call workbench_read_stage_note for the current stage. If the note needs updating and is unlocked, you MUST call workbench_upsert_stage_note once with expectedRevision from the read. Preserve manual edits and distinguish proposals from decisions.',
+  'Before your final reply, silently apply the Reusable-Value Bar: did this turn establish durable, actionable facts that a fresh session or returning developer needs to continue WITHOUT re-reading chat (landed repo-relative file/symbol changes, finalized decision + Why, exact API/schema/config contract, runnable verification/repro command + outcome, or confirmed root cause / actionable blocker)?',
+  'Skip note tools for intermediate debug probes, unverified tentative chatter, pure reading/Q&A, or facts already recorded. Otherwise call workbench_read_stage_note for the current stage; if unlocked and the delta adds concrete reusable value, call workbench_upsert_stage_note once with expectedRevision. Prefer targeted `sections` updates (never lossily re-summarize untouched sections), include concrete anchors (exact paths, symbols, commands, contracts; tables or short fenced blocks welcome; ban bare status counts and vague "待核对" lists), preserve manual edits, and distinguish unverified hypotheses from confirmed facts.',
   '</tboat_stage_note>'
 ].join('\n')
 
@@ -865,7 +869,7 @@ export function buildStaticDevSessionRequirementPointer(ref: {
     'Requirement PRD, stages, handoffs, transitions, contract changes, and group chat messages are NOT preloaded into this session.',
     'When needed, retrieve only relevant slices on demand via MCP: `workbench_search_group_chat` -> `workbench_read_group_chat(aroundSeq/messageIds)` -> `workbench_get_requirement_overview`. Reuse already-fetched requirement facts/messages on follow-up turns without repeating read calls, and never duplicate `workbench_get_requirement_overview` with `tboat_board.get_requirement_context` in the same turn.',
     'You also have permission to execute workflow actions when requested by the user: `workbench_dispatch_stage_tasks` (task dispatch / rework), `workbench_push_contract_change` (contract change push), and `workbench_submit_stage_handoff` (stage handoff).',
-    'Use `workbench_read_stage_note` to continue an existing stage. Maintain a role-adaptive Current-State Stage Brief via `workbench_upsert_stage_note` (`markdown` replace-only with 2–4 `##` headings fitting this stage, <= 4,000 chars, <= 1 call/turn, short scannable bullets) ONLY on substantive milestones (finalized decision/scope, concrete deliverable/commit/PR, verification outcome, or blocker opened/closed). NEVER write on exploratory Q&A, doc/code reading, PRD pasting, or routine status checks; delete superseded plans/tickets/timelines/chatter and NEVER cite machine-local paths (`/Users/...`, `/home/...`, `~/Downloads/...`, `~/Desktop/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`) or local `scratch` files because teammates on other computers cannot open them (inline distilled conclusions and use portable shared links, repo-relative paths, or git commits/PRs).',
+    'Use `workbench_read_stage_note` to continue an existing stage. Maintain this stage\'s Actionable Engineering Working Memory via `workbench_upsert_stage_note` (<= 8,000 chars, <= 1 call/turn, replace-only; prefer targeted `sections` for incremental updates and full `markdown` ONLY for initial creation or full reorganization) ONLY when durable, reusable facts change (landed file/symbol changes, finalized decision + Why, exact API/schema/config contract, runnable verification/repro command + outcome, or confirmed root cause / actionable blocker). Include concrete anchors (exact repo-relative paths, symbols, config keys, commands, compact tables or short fenced blocks) and NEVER write hollow status counts, vague "待核对" lists, exploratory Q&A, or mid-debug polling chatter; cite repo-relative paths, git refs, and shared links while stripping machine-local home/temp prefixes (`/Users/...`, `C:\\...`, `/tmp/...`, `.tboat-desktop`, `scratch`).',
     '</requirement_reference>'
   ].join('\n')
 }
@@ -1937,7 +1941,6 @@ export class WorkbenchMcpServer {
               status: s.status,
               blockedReason: s.blockedReason ?? null,
               dependsOnStageIds: s.dependsOnStageIds ?? [],
-              waitingForStageIds: getUnfinishedDependencies(ctx.requirement.stages, s.id).map((stage) => stage.id),
               assigneeUserId: s.assigneeUserId ?? null,
               assigneeDisplayName: s.assigneeDisplayName ?? null,
               assigneeUserIds: Array.isArray(s.assigneeUserIds) ? s.assigneeUserIds : [],
@@ -3301,7 +3304,7 @@ export class WorkbenchMcpServer {
           if (!wholeBriefMarkdown) {
             throw new WorkbenchMcpError(
               'workbench_invalid_args',
-              'Argument "markdown" must be a non-empty Current-State Stage Brief.'
+              'Argument "markdown" must be a non-empty stage working memory document.'
             )
           }
         } else {
@@ -3343,7 +3346,7 @@ export class WorkbenchMcpServer {
           if (Object.keys(rawSections).length === 0) {
             throw new WorkbenchMcpError(
               'workbench_invalid_args',
-              'Provide "markdown" (recommended), "sections", or "section" + "content".'
+              'Provide "sections" (recommended for incremental updates), "markdown" (for initial creation or full reorganization), or "section" + "content".'
             )
           }
         }
@@ -3416,6 +3419,20 @@ export class WorkbenchMcpServer {
             }
           }
           const snapshot = res.note!
+          const maxChars = res.maxChars ?? STAGE_NOTE_AGENT_MAX_TOTAL_CHARS
+          const truncated = Boolean(res.truncated)
+          const droppedSections = res.droppedSections ?? []
+          const warnings: string[] = []
+          if (res.skippedUserSections.length > 0) {
+            warnings.push('Skipped user-edited section(s); preserved manual content.')
+          }
+          if (truncated) {
+            warnings.push(
+              `Stage note exceeded the length limit (max ${STAGE_NOTE_MAX_SECTION_CHARS}/section, ${maxChars} total) and was truncated${
+                droppedSections.length > 0 ? ` (dropped sections: ${droppedSections.join(', ')})` : ''
+              }. Call workbench_read_stage_note and tighten prose while preserving exact file paths, contracts, and commands.`
+            )
+          }
           return {
             ok: true,
             requirementId: snapshot.requirementId,
@@ -3427,14 +3444,15 @@ export class WorkbenchMcpServer {
             updatedAt: snapshot.updatedAt,
             sectionCount: snapshot.sections.length,
             totalChars: snapshot.markdown.length,
+            maxChars,
+            truncated,
+            ...(droppedSections.length > 0 ? { droppedSections } : {}),
             updatedSections: res.updatedSections,
             deletedSections: res.deletedSections,
             ...(res.skippedUserSections.length > 0
-              ? {
-                  skippedUserSections: res.skippedUserSections,
-                  warning: 'Skipped user-edited section(s); preserved manual content.'
-                }
-              : {})
+              ? { skippedUserSections: res.skippedUserSections }
+              : {}),
+            ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {})
           }
         }
 
@@ -3472,6 +3490,9 @@ export class WorkbenchMcpServer {
                 updatedBy: 'agent'
               } as Record<string, unknown>)
             })
+            const truncated =
+              snapshot.markdown.endsWith('\n…') ||
+              snapshot.sections.some((s) => s.content.endsWith('\n…'))
             return {
               ok: true,
               requirementId: snapshot.requirementId,
@@ -3482,7 +3503,14 @@ export class WorkbenchMcpServer {
               revision: snapshot.revision,
               updatedAt: snapshot.updatedAt,
               sectionCount: snapshot.sections.length,
-              totalChars: snapshot.markdown.length
+              totalChars: snapshot.markdown.length,
+              maxChars: STAGE_NOTE_AGENT_MAX_TOTAL_CHARS,
+              truncated,
+              ...(truncated
+                ? {
+                    warning: `Stage note exceeded the length limit (max ${STAGE_NOTE_MAX_SECTION_CHARS}/section, ${STAGE_NOTE_AGENT_MAX_TOTAL_CHARS} total) and was truncated. Call workbench_read_stage_note and tighten prose while preserving exact file paths, contracts, and commands.`
+                  }
+                : {})
             }
           } catch (err) {
             if (err instanceof StageNoteStoreError) {
@@ -3558,6 +3586,18 @@ export class WorkbenchMcpServer {
               updatedBy: 'agent'
             } as Record<string, unknown>)
           })
+          const truncated =
+            snapshot.markdown.endsWith('\n…') ||
+            snapshot.sections.some((s) => s.content.endsWith('\n…'))
+          const warnings: string[] = []
+          if (skippedUserSections.length > 0) {
+            warnings.push('Skipped user-edited section(s); preserved manual content.')
+          }
+          if (truncated) {
+            warnings.push(
+              `Stage note exceeded the length limit (max ${STAGE_NOTE_MAX_SECTION_CHARS}/section, ${STAGE_NOTE_AGENT_MAX_TOTAL_CHARS} total) and was truncated. Call workbench_read_stage_note and tighten prose while preserving exact file paths, contracts, and commands.`
+            )
+          }
           return {
             ok: true,
             requirementId: snapshot.requirementId,
@@ -3569,12 +3609,10 @@ export class WorkbenchMcpServer {
             updatedAt: snapshot.updatedAt,
             sectionCount: snapshot.sections.length,
             totalChars: snapshot.markdown.length,
-            ...(skippedUserSections.length > 0
-              ? {
-                  skippedUserSections,
-                  warning: 'Skipped user-edited section(s); preserved manual content.'
-                }
-              : {})
+            maxChars: STAGE_NOTE_AGENT_MAX_TOTAL_CHARS,
+            truncated,
+            ...(skippedUserSections.length > 0 ? { skippedUserSections } : {}),
+            ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {})
           }
         } catch (err) {
           if (err instanceof StageNoteStoreError) {
