@@ -4,7 +4,7 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
-  "description": "TBoat — Zero-LLM-Server, BYOS subscription-driven enterprise AI collaboration and Skill governance platform",
+  "description": "TBoat — Open-source Multi-Agent AI Coding Workbench & Team Agent for parallel engineering collaboration and an auto-evolving enterprise knowledge base",
   "engines": {
     "node": ">=22.0.0"
   },

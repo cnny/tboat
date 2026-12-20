@@ -1,7 +1,7 @@
-# TBoat — Open-Source Zero-LLM-Server AI Engineering Workbench
+# TBoat — Multi-Agent AI Coding Workbench & Team Agent
 
 <p align="center">
-  <strong>Let your team's local AI coding agents build side by side — without uploading source code or sharing LLM API keys.</strong>
+  <strong>Run 11+ local AI coding agents in parallel — with built-in team collaboration and an auto-evolving enterprise knowledge base.</strong>
 </p>
 
 <p align="center">
@@ -26,26 +26,93 @@
   <a href="./SECURITY.md">Security</a>
 </p>
 
+![TBoat Multi-Agent AI Coding Workbench — parallel cross-engine subagents in isolated Git worktrees with inline hunk diff review](./docs/screenshots/workbench-multi-agent.png)
+
+*Codex coordinating parallel Claude Code and Antigravity subagents in an isolated Git worktree — with recalled Team Memory, inline diff review, Git changes, terminal, and built-in browser.*
+
 ---
 
 ## What Is TBoat?
 
-**TBoat** is an open-source, **Zero-LLM-Server** and **BYOS (Bring Your Own Subscription)** AI engineering workbench built for solo developers and engineering teams.
+**TBoat** is an open-source desktop **Multi-Agent AI Coding Workbench** (in the spirit of Orca and T3 Code) built from the ground up as a **Team Agent** for software teams:
 
-Modern teams use local coding agents like **Codex, Claude Code, Antigravity (`agy`), Cursor, OpenCode, GitHub Copilot, Kimi Code, Kiro, Hermes, WorkBuddy, Qoder**, and **ACP**-compatible agents—but each developer's context stays trapped in isolated local windows. Centralizing LLM keys in the cloud creates compliance, cost, and source-code leakage risks.
+1. **Multi-Agent AI Coding Workbench**: One desktop workspace to run and orchestrate **11 built-in local coding agents** (**Codex, Claude Code, Antigravity, Cursor, OpenCode, GitHub Copilot, Kimi Code, Kiro, Hermes, WorkBuddy, Qoder**) plus custom **ACP** agents — with isolated **Git worktrees**, parallel cross-engine subagents, inline hunk diff review, an integrated terminal, and a built-in browser.
+2. **Team Agent — Team Collaboration & Auto-Evolving Enterprise Knowledge Base**: Takes multi-agent coding beyond solo development. Teams coordinate requirement-driven parallel workflows (**Product → Frontend & Backend in parallel → QA**) in a pinned Requirement Group Chat, while agents automatically distill verified business rules, architecture decisions, pitfalls, and tested playbooks into a scoped **Team Memory Knowledge Graph** and reusable **Team Skills** synced natively to every teammate's coding agents via MCP.
 
-**TBoat solves both problems at once:**
-- **Zero-LLM-Server & Strict Local Execution**: Every LLM prompt, file edit, git diff, terminal command, and browser preview runs **strictly on the developer's own machine** under their own CLI subscription. The TBoat server holds **zero LLM API keys** and never receives your source repository.
-- **Requirement-Driven Parallel Collaboration**: Every requirement automatically owns a pinned **Requirement Group Chat** (`distributed_local`), a multi-stage parallel workflow board (Product → Frontend / Backend in parallel → QA), interactive per-recipient handoff cards, and private local AI triage.
-- **Shared Team Memory & Signed Skill Bundles**: Turn verified engineering decisions and recurring test/release playbooks into versioned **4-layer team memory** (deterministic bilingual CJK + Latin 384d hybrid search + secret scanner) and cryptographically signed **Skill Bundles**, retrieved on demand via Streamable HTTP **`/mcp`** (Progressive Disclosure).
-- **Offline-Resilient Desktop**: If your enterprise server goes down or your laptop loses connectivity, TBoat Desktop degrades cleanly to local mode—omitting unreachable enterprise MCP endpoints without logging you out or wiping local workspaces, so local AI coding never stops.
-- **Capability-Driven Multi-Version Compatibility**: Desktop clients always upgrade freely to the latest version and dynamically gate server-dependent features using `/api/v1/server-info` capabilities—letting older self-hosted servers keep getting pure-client improvements immediately.
+> **Local-First & Zero-LLM-Server**: Every teammate uses their own existing local CLI subscriptions (BYOS). Prompts, file edits, git diffs, and API keys stay strictly on each developer's machine — the TBoat server holds **zero LLM API keys** and never stores your source code.
+
+---
+
+## Multi-Agent AI Coding Workbench
+
+Use one focused desktop workbench instead of juggling scattered CLI tabs and isolated chat windows:
+
+- **11 Built-In Coding Agents + Custom ACP**: Connect **Codex, Claude Code, Antigravity (`agy`), Cursor, OpenCode, GitHub Copilot, Kimi Code, Kiro, Hermes, WorkBuddy, Qoder**, or add any custom agent via **ACP** (Agent Client Protocol). Choose an agent and model per thread, or switch agents mid-conversation with automatic context handoff.
+- **Cross-Engine Subagents & Isolated Git Worktrees**: Run multiple coding agents in parallel inside separate **Git worktrees** — for example, have Codex coordinate Claude Code and Antigravity for parallel implementation, or ask a second agent for a read-only code review in the same stage.
+- **Built-In Diff Review, Terminal & Browser**: Inspect edits line by line with **inline hunk Git diff review** (stage or discard individual hunks), run tests in the integrated terminal, preview local apps in the built-in browser (send DOM elements straight into chat), link multiple repositories to one task, and schedule recurring agent checks.
+
+![TBoat Multi-Agent Providers — 11 built-in local coding agents plus custom ACP integration](./docs/screenshots/multi-agent-providers.png)
+
+*Bring your own local coding agents and subscriptions — manage all 11 built-in providers, custom ACP agents, live usage quotas, and multiple accounts in one place.*
+
+---
+
+## Team Agent: Parallel Engineering Collaboration
+
+Most AI coding tools stop at a single developer's laptop. TBoat connects your team's local agents around shared engineering requirements without centralizing code or model keys:
+
+- **Requirement-Driven Parallel Workflows**: Break a requirement into parallel stages (**Product Design → Frontend & Backend in parallel → QA & Sign-off**) with sprint planning, priorities, due dates, and live board visibility into who is building and who is waiting.
+- **Pinned Requirement Group Chat & `@TBoat Assistant`**: Every requirement owns a persistent group chat (`distributed_local`) where teammates and `@TBoat Assistant` align on scope, API field names, and acceptance criteria while developers implement locally in their own stage sessions.
+- **Interactive Cross-Stage Handoffs & Contract-Change Alerts**: Agents keep stage notes current and draft structured handoffs for QA. When an API contract or acceptance criterion changes, TBoat notifies only the affected stages and tracks confirmations directly in chat.
+- **Private Local AI Triage**: Ask your local agent how a teammate's message or requirement change affects your codebase — only you see its analysis before deciding how to respond.
+
+![TBoat Team Collaboration — Requirement pipeline with parallel stages, pinned Requirement Group Chat, and interactive stage handoff card](./docs/screenshots/team-requirements-chat.png)
+
+*One requirement, built in parallel — Product, Frontend, Backend, and QA track stages across a sprint pipeline while collaborating with `@TBoat Assistant` and cross-stage handoffs in the pinned group chat.*
+
+---
+
+## Auto-Evolving Enterprise Knowledge Base
+
+Turn day-to-day engineering work into durable team intelligence that automatically compounds across sprints and teammates.
+
+### Team Memory Knowledge Graph
+
+- **Automatically Distilled from Real Work**: As teammates implement features, resolve integration issues, and pass QA, agents automatically capture and revise verified business rules, architecture decisions, and pitfalls into shared memory — with full version history, contributor provenance, dispute flagging, and admin lock/restore.
+- **4-Layer Scoped Permissions**: **Personal** memory stays strictly on your device; **Project**, **Department**, and **Company** layers are shared according to each member's access scope so agents only retrieve what that teammate is allowed to see.
+- **Bilingual Hybrid Search & Secret Scanner**: Built-in deterministic bilingual (CJK + Latin) 384d hybrid retrieval (`pgvector`) with an automatic secret scanner that blocks sensitive credentials before they enter shared memory.
+
+![TBoat Enterprise Knowledge Base — Interactive Team Memory Knowledge Graph scoped across Company, Department, and Project layers](./docs/screenshots/enterprise-knowledge-graph.png)
+
+*Explore and govern your organization's live Team Memory Knowledge Graph across Company, Department, and Project layers with domain tags, related clusters, and full version provenance.*
+
+### Reusable Team Skills (MCP Progressive Disclosure)
+
+- **From Tested Steps to Published Playbooks**: Agents turn repeatable regression checks, release checklists, and verified workflows into versioned, cryptographically signed **Skill Bundles** governed by your team's review and publishing policy.
+- **Drift-Aware & Natively Synced via MCP**: Skills link back to the Team Memories they depend on — alerting your team to review a Skill whenever an underlying rule changes or expires — and are delivered on demand to every teammate's local coding agents over Streamable HTTP **`/mcp`** (Progressive Disclosure).
+
+![TBoat Team Skills Library — Agent-distilled reusable Team Skills with target engines, usage tracking, and linked Team Memories](./docs/screenshots/team-skills-library.png)
+
+*Approve once, reuse everywhere — agent-distilled Team Skills track usage outcomes, link back to Team Memories, package inspectable signed bundles, and sync natively via MCP.*
+
+---
+
+## Local-First & Zero-LLM-Server Security
+
+TBoat's collaboration and knowledge layer is engineered to stay strictly out of your source code and LLM billing path:
+
+| Principle | How TBoat Works |
+|---|---|
+| **Zero-LLM-Server & BYOS** | Every LLM prompt, file edit, git diff, terminal command, and browser preview runs **strictly on the developer's own machine** under their existing CLI subscription. The TBoat server stores **zero LLM API keys** and never receives your source repository. |
+| **Offline-Resilient Desktop** | If your server goes down or your laptop goes offline, TBoat Desktop degrades cleanly to local mode — omitting unreachable enterprise MCP endpoints without logging you out or clearing local workspaces, then reconnecting automatically. |
+| **Capability-Driven Compatibility** | Desktop clients always upgrade freely and dynamically gate server-dependent features via `/api/v1/server-info` capabilities, so older self-hosted servers benefit immediately from client-side improvements. |
+| **Zero-Telemetry Update Hygiene** | Optional static `GET https://updates.tboat.work/manifest.json` checks send zero telemetry. Disable update checks in **Settings → System** or set `TBOAT_UPDATE_CHECK_ENABLED=false` for air-gapped intranets (and `TBOAT_CLOUD_BASE_DOMAIN=""` for white-label builds). |
 
 ---
 
 ## Two Ways to Run TBoat
 
-Both options run the exact same **Zero-LLM-Server** core engine and connect with the same open-source **TBoat Desktop** app:
+Both options run the exact same open-source core engine and connect with the same **TBoat Desktop** app:
 
 | Deployment Model | Best For | Entry Point |
 |---|---|---|
@@ -54,9 +121,9 @@ Both options run the exact same **Zero-LLM-Server** core engine and connect with
 
 ---
 
-## Desktop App Installation (macOS, Windows, Linux)
+## Desktop App Installation
 
-Download the latest pre-built **TBoat Desktop** installer from **[GitHub Releases](https://github.com/cnny/tboat/releases/latest)** (also linked on **[www.tboat.work](https://www.tboat.work)**):
+Download the latest pre-built **TBoat Desktop** installer for macOS, Windows, or Linux from **[GitHub Releases](https://github.com/cnny/tboat/releases/latest)** (also linked on **[www.tboat.work](https://www.tboat.work)**):
 
 | Platform | Artifact | Installation Steps |
 |---|---|---|
@@ -64,7 +131,17 @@ Download the latest pre-built **TBoat Desktop** installer from **[GitHub Release
 | **Windows (`x64`)** | `TBoat-<version>-win-x64.exe` | Run the NSIS installer and follow the setup wizard. |
 | **Linux (`x64`)** | `TBoat-<version>-linux-x64.AppImage` | Run `chmod +x TBoat-*.AppImage && ./TBoat-*.AppImage`. |
 
-### Verify Checksums (Optional)
+### Connecting TBoat Desktop After Launch
+
+Open **TBoat Desktop** → click **Connect Workspace** and choose one of two built-in tabs:
+1. **TBoat Cloud (`*.tboat.work`)**:
+   - Already have a cloud workspace? Enter your short **Company Code** (e.g. `acme` → `https://acme.tboat.work`) and sign in.
+   - New team? Click **Create Cloud Workspace** to open **[console.tboat.work](https://console.tboat.work)**; once provisioned, click **Open in TBoat Desktop** (`tboat://connect?...`) to jump straight back with your workspace and owner email pre-filled.
+2. **Self-Hosted**:
+   - Enter your self-hosted server URL (e.g. `https://tboat.your-company.com` or `http://10.0.0.5:3100`), then sign in, register (subject to your admin's approval/invite policy), or initialize the first admin.
+
+<details>
+<summary><strong>Verify Release Checksums (Optional)</strong></summary>
 
 Every release ships with `SHA256SUMS.txt`:
 
@@ -76,16 +153,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
-### Connecting TBoat Desktop After Launch
-
-Open **TBoat Desktop** → click **Connect Workspace** and choose one of two built-in tabs:
-1. **TBoat Cloud (`*.tboat.work`)**:
-   - Already have a cloud workspace? Enter your short **Company Code** (e.g. `acme` → `https://acme.tboat.work`) and sign in.
-   - New team? Click **Create Cloud Workspace** to open **[console.tboat.work](https://console.tboat.work)**; once provisioned, click **Open in TBoat Desktop** (`tboat://connect?...`) to jump straight back with your workspace and owner email pre-filled.
-2. **Self-Hosted**:
-   - Enter your self-hosted server URL (e.g. `https://tboat.your-company.com` or `http://10.0.0.5:3100`), then sign in, register (subject to your admin's approval/invite policy), or initialize the first admin.
-
-> **Offline & Update Hygiene**: TBoat Desktop checks `https://updates.tboat.work/manifest.json` via a pure static `GET` request with zero telemetry. You can disable update checks in **Settings → System** (or set `TBOAT_UPDATE_CHECK_ENABLED=false` on self-hosted servers). White-label OSS builds can also hide the Cloud tab entirely by setting `TBOAT_CLOUD_BASE_DOMAIN=""`.
+</details>
 
 ---
 
@@ -115,7 +183,7 @@ openssl rand -hex 16   # -> REDIS_PASSWORD
 ```
 
 Key settings in `.env.selfhosted`:
-- `PUBLIC_SERVER_URL`: External URL users & Desktop clients will reach (e.g. `https://tboat.your-company.com`, subpath reverse proxies like `https://intranet.corp.com/tboat` are also supported).
+- `PUBLIC_SERVER_URL`: External URL users & Desktop clients will reach (e.g. `https://tboat.your-company.com`; subpath reverse proxies like `https://intranet.corp.com/tboat` are also supported).
 - `TRUST_PROXY`: Set to `1` when behind Nginx / Caddy / Traefik on the same host (never set unbounded `true` on public internet).
 - `TBOAT_BIND_HOST`: Set to `127.0.0.1` when terminating TLS via a reverse proxy on the same machine, or `0.0.0.0` for LAN direct access.
 - `TBOAT_UPDATE_CHECK_ENABLED`: Set to `false` in air-gapped intranets.
@@ -154,7 +222,8 @@ TBOAT_SERVER_IMAGE=ghcr.io/cnny/tboat-server:latest \
    curl -fsS http://127.0.0.1:3100/api/v1/health
    ```
 
-### Step 4 — Reverse Proxy & HTTPS (Caddy / Nginx Example)
+<details>
+<summary><strong>Step 4 — Reverse Proxy & HTTPS (Caddy / Nginx Example)</strong></summary>
 
 Make sure response buffering is disabled so SSE (`/api/v1/sessions/:id/stream`) and Streamable HTTP (`/mcp`) stream immediately:
 
@@ -166,7 +235,10 @@ tboat.your-company.com {
 }
 ```
 
-### Step 5 — Upgrading & Backing Up Self-Hosted Deployments
+</details>
+
+<details>
+<summary><strong>Step 5 — Upgrading & Backing Up Self-Hosted Deployments</strong></summary>
 
 Schema migrations run idempotently on startup (`ensureSchema`), supporting direct upgrades across minor versions:
 
@@ -178,6 +250,8 @@ docker exec tboat-selfhosted-postgres pg_dump -U tboat -d tboat -Fc > tboat_back
 git pull origin main
 docker compose -f compose.selfhosted.yml --env-file .env.selfhosted up -d --build
 ```
+
+</details>
 
 ---
 
@@ -242,7 +316,10 @@ npm run dev:server
 npm run start:desktop
 ```
 
-### Optional: Standalone Headless / Remote CLI Connector
+<details>
+<summary><strong>Optional: Standalone Headless / Remote CLI Connector & Verification Commands</strong></summary>
+
+#### Standalone Headless / Remote CLI Connector
 
 ```bash
 npm run connector -- register --server http://localhost:3100 --code <CODE> --name "dev-box" --workspace /path/to/repo
@@ -250,7 +327,7 @@ npm run connector -- start
 npm run connector -- status
 ```
 
-### Verification Commands
+#### Verification Commands
 
 ```bash
 npm run check:oss
@@ -259,6 +336,8 @@ npm run build
 npm run test --workspace=@tboat/protocol
 npm test
 ```
+
+</details>
 
 ---
 
