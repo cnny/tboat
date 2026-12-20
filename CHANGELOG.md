@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-20
+
+### Added
+
+- **Cross-Repo Subagent Worktrees**: Added `project_id` and cross-repository `workspace_path` targeting to `SubagentMcpServer` so parallel subagents can branch isolated Git worktrees or run inside registered TBoat projects and linked Git worktrees, alongside updated Subagent list and inspector UI.
+- **Unified Image & File Attachment Handling**: Added shared attachment MIME inference, 2 MiB preview bounds, and DataURL normalization (`attachments.ts`) with improved composer paste/drag-and-drop extraction and Codex / Antigravity adapter forwarding.
+- **12-Language GitHub READMEs**: Added native documentation across all 12 supported locales (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `ru`, `it`, `ar`) with a unified language switcher bar.
+
+### Changed
+
+- **Non-Blocking Requirement Stage Dependencies**: `dependsOnStageIds` now serves strictly as informational and routing context across `@tboat/protocol`, `@tboat/server`, MCP board tools, and Desktop UI — any stage can start, complete, unblock, or reopen without waiting for upstream stages.
+- **Stage Note Lifecycle & Capacity**: Raised the agent stage-note budget from 4,000 to 8,000 characters, added milestone cadence gating (`shouldInjectStageNoteTurnCheck`), added worktree-diff-aware compaction that preserves user-authored sections, and hardened fenced code-block parsing.
+- **Linux AppImage Naming Convention**: Aligned Linux release artifacts with AppImageHub naming (`TBoat-0.1.2-x86_64.AppImage`).
+
+### Fixed
+
+- **Desktop Idle Sweep Test Reconciliation**: Wait for `finishTurn` reconciliation before running zombie idle sweeps.
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed
