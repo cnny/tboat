@@ -129,7 +129,7 @@ TBoat 的团队协作与知识库层在架构上与业务源码、大模型计�
 |---|---|---|
 | **macOS（Apple Silicon `arm64`）** | `TBoat-<version>-mac-arm64.dmg`（或 `.zip`） | 打开 `.dmg` 将 **TBoat.app** 拖入 **应用程序（Applications）** 后启动。<br>*(说明：若当前版本尚未经过 Apple 公证，首次打开遇系统拦截可在终端执行 `xattr -cr /Applications/TBoat.app` 或右键「打开」放行一次。)* |
 | **Windows（`x64`）** | `TBoat-<version>-win-x64.exe` | 双击运行 NSIS 安装程序按向导完成安装。 |
-| **Linux（`x64`）** | `TBoat-<version>-linux-x64.AppImage` | 执行 `chmod +x TBoat-*.AppImage && ./TBoat-*.AppImage`。 |
+| **Linux（`x64`）** | `TBoat-<version>-x86_64.AppImage` *（v0.1.1 为 `*-linux-x86_64.AppImage`）* | 执行 `chmod +x TBoat-*.AppImage && ./TBoat-*.AppImage`。 |
 
 ### 首次启动连接团队
 

@@ -129,7 +129,7 @@ Download the latest pre-built **TBoat Desktop** installer for macOS, Windows, or
 |---|---|---|
 | **macOS (Apple Silicon `arm64`)** | `TBoat-<version>-mac-arm64.dmg` (or `.zip`) | Open the `.dmg`, drag **TBoat.app** into **Applications**, and launch.<br>*(Note: while releases are unsigned, if macOS Gatekeeper warns on first launch, run `xattr -cr /Applications/TBoat.app` or Right-Click → Open once.)* |
 | **Windows (`x64`)** | `TBoat-<version>-win-x64.exe` | Run the NSIS installer and follow the setup wizard. |
-| **Linux (`x64`)** | `TBoat-<version>-linux-x64.AppImage` | Run `chmod +x TBoat-*.AppImage && ./TBoat-*.AppImage`. |
+| **Linux (`x64`)** | `TBoat-<version>-x86_64.AppImage` *(v0.1.1: `*-linux-x86_64.AppImage`)* | Run `chmod +x TBoat-*.AppImage && ./TBoat-*.AppImage`. |
 
 ### Connecting TBoat Desktop After Launch
 

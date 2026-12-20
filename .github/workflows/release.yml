@@ -194,7 +194,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          EXTRA_ARGS=("-c.artifactName=\${productName}-\${version}-\${os}-\${arch}.\${ext}")
+          if [[ "${PLATFORM_KEY}" == linux-* ]]; then
+            # AppImageHub convention: omit redundant `-linux-` from AppImage filenames (e.g. TBoat-0.1.2-x86_64.AppImage)
+            EXTRA_ARGS=("-c.artifactName=\${productName}-\${version}-\${arch}.\${ext}")
+          else
+            EXTRA_ARGS=("-c.artifactName=\${productName}-\${version}-\${os}-\${arch}.\${ext}")
+          fi
 
           if [[ "${PLATFORM_KEY}" == darwin-* ]]; then
             if [[ -n "${CSC_LINK:-}" ]]; then
